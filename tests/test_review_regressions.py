@@ -205,6 +205,17 @@ def test_ci_is_read_only_and_bounded() -> None:
     assert "cancel-in-progress: true" in text
 
 
+def test_ci_pins_the_runner_image() -> None:
+    """``ubuntu-latest`` moved to 26.04, where the 3.9 toolchain is unavailable."""
+    text = _workflow_text()
+    assert "ubuntu-latest" not in text
+    jobs_block = text.split("\njobs:", 1)[1]
+    images = re.findall(r"^\s+runs-on:\s*(\S+)\s*$", jobs_block, re.MULTILINE)
+    jobs = len(re.findall(r"^  [a-z][\w-]*:\s*$", jobs_block, re.MULTILINE))
+    assert len(images) == jobs == 3
+    assert set(images) == {"ubuntu-24.04"}
+
+
 def test_ci_triggers_only_on_pull_request_and_main() -> None:
     text = _workflow_text()
     triggers = re.findall(r"^  (\w+):\s*$", text.split("permissions:")[0], re.MULTILINE)
