@@ -48,7 +48,6 @@ class AnalysisOptions:
     max_line_bytes: int = DEFAULT_MAX_LINE_BYTES
     max_count: int = DEFAULT_MAX_COUNT
     strict_hashes: bool = True
-    allow_plaintext_aggregation: bool = False
     csv_has_header: bool = False
     max_unique_in_memory: int = DEFAULT_MAX_UNIQUE_IN_MEMORY
     merge_fan_in: int = DEFAULT_MERGE_FAN_IN
@@ -83,10 +82,6 @@ class AnalysisOptions:
             raise ConfigurationError("max_plaintext_ratio must be within [0, 1]")
         if self.mask_visible < 0:
             raise ConfigurationError("mask_visible must be >= 0")
-        if self.allow_plaintext_aggregation and self.strict_hashes:
-            raise ConfigurationError(
-                "allow_plaintext_aggregation requires strict_hashes to be disabled"
-            )
 
     def as_parameters(self) -> Dict[str, object]:
         return {
@@ -94,7 +89,6 @@ class AnalysisOptions:
             "max_line_bytes": self.max_line_bytes,
             "max_count": self.max_count,
             "strict_hashes": self.strict_hashes,
-            "allow_plaintext_aggregation": self.allow_plaintext_aggregation,
             "csv_has_header": self.csv_has_header,
             "max_unique_in_memory": self.max_unique_in_memory,
             "merge_fan_in": self.merge_fan_in,
@@ -157,7 +151,6 @@ def analyze(options: AnalysisOptions) -> Dict[str, object]:
                     max_line_bytes=options.max_line_bytes,
                     max_count=options.max_count,
                     strict_hashes=options.strict_hashes,
-                    allow_plaintext_aggregation=options.allow_plaintext_aggregation,
                     csv_has_header=options.csv_has_header,
                     collect_issues_limit=options.issues_limit,
                 )
@@ -327,7 +320,8 @@ def _warnings(
         )
     if not options.strict_hashes:
         messages.append(
-            "strict hash validation is disabled; non-hexadecimal tokens may be aggregated"
+            "strict hash validation is disabled; hexadecimal keys of any length are accepted, "
+            "non-hexadecimal tokens are still rejected"
         )
     if options.include_full_hashes:
         messages.append("full digests are included in this report (masking disabled)")
@@ -338,9 +332,9 @@ def _privacy_block(
     options: AnalysisOptions, totals: ParseStats, files: List[FileReport]
 ) -> Dict[str, object]:
     return {
-        "mode": "strict-hashes" if options.strict_hashes else "permissive",
+        "mode": "strict-hashes" if options.strict_hashes else "permissive-hex",
         "plaintext_candidates_rejected": totals.plaintext_candidates,
-        "plaintext_tokens_aggregated": options.allow_plaintext_aggregation,
+        "plaintext_tokens_aggregated": False,
         "digests_masked": not options.include_full_hashes,
         "mask_visible_characters": options.mask_visible,
         "external_lookups_performed": 0,

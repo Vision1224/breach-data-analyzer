@@ -14,6 +14,9 @@ Hard scope limits (do not violate, do not weaken the tests that enforce them):
 * Synthetic data only. Never commit dataset artifacts or credential material.
 * Digests stay masked in reports unless the user explicitly asks for
   `--include-full-hashes`.
+* Non-hexadecimal tokens are never aggregation keys, in any mode. Do not
+  reintroduce a flag that relaxes this: `privacy.plaintext_tokens_aggregated`
+  is pinned to `false` and `tests/test_review_regressions.py` enforces it.
 
 ## Layout
 
@@ -21,13 +24,21 @@ Hard scope limits (do not violate, do not weaken the tests that enforce them):
 src/breach_analyzer/   package (privacy, parsing, aggregator, stats, reporting,
                        schema, generator, memory, analysis, cli)
 src/breach_analyzer/schemas/report.schema.json   report contract
-tests/                 215 pytest tests (unit → CLI in-process → CLI subprocess →
-                       integration), 96 % statement coverage
+tests/                 229 pytest tests (unit → CLI in-process → CLI subprocess →
+                       integration), 97 % combined coverage
 fixtures/              committed synthetic fixtures (regenerable)
 docs/                  usage, formats, memory model, report schema, architecture,
                        ethics, examples/
 scripts/               make_fixtures.py, make_examples.py, demo.py
 ```
+
+## CI conventions (EES #3)
+
+`.github/workflows/ci.yml` must stay pinned and bounded: every `uses:` refers to
+a full 40-character commit SHA, each job declares `timeout-minutes`, checkout
+runs with `persist-credentials: false`, permissions are `contents: read`, and the
+only triggers are `pull_request` and `push` to `main`. `tests/test_review_regressions.py`
+asserts all of this, so a mutable tag such as `@v4` fails the suite.
 
 ## Commands
 

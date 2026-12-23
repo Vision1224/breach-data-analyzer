@@ -46,8 +46,7 @@ reports machine independent.
 | `--max-line-bytes` | `4096` | Hard bound. Longer lines are rejected as `line_too_long` and the remainder is drained without buffering. |
 | `--max-count` | `9223372036854775807` | Largest accepted frequency; larger values are rejected as `count_too_large`. |
 | `--csv-header` | off | Skip the first data line of a CSV input when it is not a record. |
-| `--strict-hashes` / `--no-strict-hashes` | on | Strict mode accepts only hex digests whose length matches MD5/SHA-1/SHA-224/SHA-256/SHA-384/SHA-512. |
-| `--allow-plaintext-aggregation` | off | Permits non-hash keys. Requires `--no-strict-hashes`. Offline experimentation only. |
+| `--strict-hashes` / `--no-strict-hashes` | on | Strict mode accepts only hex digests whose length matches MD5/SHA-1/SHA-224/SHA-256/SHA-384/SHA-512. Permissive mode (`--no-strict-hashes`) accepts hex keys of any length from 8 characters up, which covers truncated digests. Non-hexadecimal tokens are rejected in **both** modes; no option can turn a plaintext token into an aggregation key. |
 | `--issues-limit` | `50` | Number of individual malformed records retained per input (line number and reason only). |
 
 ### Aggregation and memory

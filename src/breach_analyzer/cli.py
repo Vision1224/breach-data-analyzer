@@ -139,11 +139,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="reject tokens that are not well-formed hex digests",
     )
     analyze_cmd.add_argument(
-        "--allow-plaintext-aggregation",
-        action="store_true",
-        help="aggregate non-hash tokens (requires --no-strict-hashes)",
-    )
-    analyze_cmd.add_argument(
         "--csv-header", action="store_true", help="skip a header row in CSV inputs"
     )
     analyze_cmd.add_argument(
@@ -229,7 +224,6 @@ def _analyze(args: argparse.Namespace) -> int:
         max_line_bytes=args.max_line_bytes,
         max_count=args.max_count,
         strict_hashes=args.strict_hashes,
-        allow_plaintext_aggregation=args.allow_plaintext_aggregation,
         csv_has_header=args.csv_header,
         max_unique_in_memory=args.max_memory_keys,
         merge_fan_in=args.merge_fan_in,

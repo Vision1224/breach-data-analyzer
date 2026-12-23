@@ -57,7 +57,9 @@ def looks_like_plaintext(token: str) -> bool:
     fragments do.
 
     This is a *safety net*, not a classifier: a positive result only means the
-    token must never be stored, echoed or aggregated.
+    token must never be stored, echoed or aggregated. The parser does not rely on
+    it — it rejects every non-hexadecimal token outright — so the heuristic
+    remains for callers that need a softer signal than an exact charset test.
     """
     if not 4 <= len(token) <= 128:
         return False

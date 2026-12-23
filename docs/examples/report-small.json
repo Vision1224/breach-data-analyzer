@@ -203,7 +203,6 @@
     "duration_seconds": null,
     "generated_at": null,
     "parameters": {
-      "allow_plaintext_aggregation": false,
       "csv_has_header": false,
       "deterministic": true,
       "fail_on_unsafe": true,

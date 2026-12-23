@@ -21,10 +21,15 @@ from enum import Enum
 from typing import BinaryIO, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from .errors import InputError
-from .privacy import classify_hash, count_non_hex, looks_like_plaintext
+from .privacy import classify_hash, count_non_hex, is_hex
 
 DEFAULT_MAX_LINE_BYTES = 4096
 DEFAULT_MAX_COUNT = 2**63 - 1
+
+#: Shortest hex key accepted when strict digest validation is disabled. Eight hex
+#: characters is the shortest plausible truncated digest; shorter hex tokens are
+#: rejected so that hex-shaped words ("beef", "dead") cannot become keys.
+MIN_PERMISSIVE_HEX_LEN = 8
 
 
 class RecordFormat(str, Enum):
@@ -121,7 +126,6 @@ class ParserConfig:
     max_line_bytes: int = DEFAULT_MAX_LINE_BYTES
     max_count: int = DEFAULT_MAX_COUNT
     strict_hashes: bool = True
-    allow_plaintext_aggregation: bool = False
     skip_blank_lines: bool = True
     csv_has_header: bool = False
     collect_issues_limit: int = 50
@@ -131,11 +135,6 @@ class ParserConfig:
             raise InputError("max_line_bytes must be >= 32")
         if self.max_count < 1:
             raise InputError("max_count must be >= 1")
-        if self.allow_plaintext_aggregation and self.strict_hashes:
-            raise InputError(
-                "allow_plaintext_aggregation contradicts strict_hashes; "
-                "disable strict_hashes explicitly to aggregate non-hash tokens"
-            )
 
 
 @dataclass(frozen=True)
@@ -362,14 +361,19 @@ class StreamingParser:
                 self.stats.uppercase_normalised += 1
             return normalised
 
-        if looks_like_plaintext(field):
+        if not is_hex(field):
             self.stats.plaintext_candidates += 1
-            if not self.config.allow_plaintext_aggregation:
-                self._reject(
-                    MalformedReason.PLAINTEXT_SUSPECTED,
-                    "non-hash token refused because plaintext aggregation is disabled",
-                )
-                return None
+            self._reject(
+                MalformedReason.PLAINTEXT_SUSPECTED,
+                "non-hexadecimal token rejected by privacy guard",
+            )
+            return None
+        if len(field) < MIN_PERMISSIVE_HEX_LEN:
+            self._reject(
+                MalformedReason.INVALID_HASH_LENGTH,
+                f"hex length {len(field)} is below the minimum of {MIN_PERMISSIVE_HEX_LEN}",
+            )
+            return None
         normalised = field.lower()
         if normalised != field:
             self.stats.uppercase_normalised += 1

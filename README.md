@@ -185,7 +185,7 @@ Frequently used `analyze` options (full list in [docs/usage.md](docs/usage.md)):
 | `--merge-fan-in N` | `32` | runs merged per pass |
 | `--top-k N` | `10` | most frequent digests to report |
 | `--max-line-bytes N` | `4096` | hard per-line bound |
-| `--strict-hashes` / `--no-strict-hashes` | on | require well-formed hex digests |
+| `--strict-hashes` / `--no-strict-hashes` | on | strict: known digest lengths only. permissive: any hex key of 8+ characters. non-hex tokens are rejected either way |
 | `--include-full-hashes` | off | disable digest masking |
 | `--max-malformed-ratio F` | `0.5` | malformed share that flips the verdict to FAIL |
 | `--max-plaintext-ratio F` | `0.25` | plaintext share that triggers refusal |
@@ -264,7 +264,7 @@ More detail: [docs/architecture.md](docs/architecture.md).
 
 ```console
 $ python -m pytest            # 215 tests, ~3 s
-$ python -m pytest --cov=breach_analyzer --cov-report=term-missing   # 96 % statements
+$ python -m pytest --cov=breach_analyzer --cov-report=term-missing   # 97 % combined
 ```
 
 Coverage of the suite:

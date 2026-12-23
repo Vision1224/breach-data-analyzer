@@ -15,6 +15,7 @@ therefore about **data handling** rather than remote attack surface.
 | No raw dataset content in reports | Rejected records are stored as `line_number` + `reason` + fixed detail only. |
 | Digest masking by default | Top-K digests are truncated to `--mask-visible` characters unless `--include-full-hashes` is passed. |
 | Refusal of plaintext input | Above `--max-plaintext-ratio` the run exits with code `3` and names no content. |
+| No configuration stores plaintext | Non-hexadecimal tokens are rejected in strict and permissive modes alike; the `--allow-plaintext-aggregation` escape hatch of revision `29006cd` was removed after review, and `privacy.plaintext_tokens_aggregated` is pinned to `false`. |
 | Bounded resource use | Line length, resident keys, statistics tables and top-K are all capped. |
 | No secrets in the repository | No credentials, tokens or dataset artifacts are committed; `demo/output/` is git-ignored. |
 

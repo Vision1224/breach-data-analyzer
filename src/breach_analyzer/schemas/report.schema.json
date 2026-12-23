@@ -70,7 +70,6 @@
             "max_line_bytes": { "type": "integer", "minimum": 32 },
             "max_count": { "type": "integer", "minimum": 1 },
             "strict_hashes": { "type": "boolean" },
-            "allow_plaintext_aggregation": { "type": "boolean" },
             "csv_has_header": { "type": "boolean" },
             "max_unique_in_memory": { "type": "integer", "minimum": 1 },
             "merge_fan_in": { "type": "integer", "minimum": 2 },
@@ -295,7 +294,7 @@
         "raw_record_content_in_report"
       ],
       "properties": {
-        "mode": { "type": "string", "enum": ["strict-hashes", "permissive"] },
+        "mode": { "type": "string", "enum": ["strict-hashes", "permissive-hex"] },
         "plaintext_candidates_rejected": { "type": "integer", "minimum": 0 },
         "plaintext_tokens_aggregated": { "type": "boolean" },
         "digests_masked": { "type": "boolean" },

@@ -194,10 +194,6 @@ def test_invalid_options_raise() -> None:
         AnalysisOptions(paths=["x"], top_k=-1).validate()
     with pytest.raises(ConfigurationError):
         AnalysisOptions(paths=["x"], max_malformed_ratio=2.0).validate()
-    with pytest.raises(ConfigurationError):
-        AnalysisOptions(
-            paths=["x"], strict_hashes=True, allow_plaintext_aggregation=True
-        ).validate()
 
 
 def test_empty_input_produces_zero_report(tmp_path: Path) -> None:

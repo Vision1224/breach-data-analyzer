@@ -113,9 +113,9 @@ With per-digest frequencies `x₁ … xₙ`, `N = Σxᵢ`:
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `mode` | string | `strict-hashes` or `permissive`. |
+| `mode` | string | `strict-hashes`, or `permissive-hex` when `--no-strict-hashes` accepts hex keys of any supported length. Non-hexadecimal tokens are rejected in both modes. |
 | `plaintext_candidates_rejected` | integer | Non-hex tokens discarded. |
-| `plaintext_tokens_aggregated` | boolean | Whether non-hash keys were allowed. |
+| `plaintext_tokens_aggregated` | boolean | Always `false`: the parser never stores a non-hexadecimal token as a key in any mode. Retained in the schema so consumers can assert the invariant. |
 | `digests_masked` | boolean | `true` unless `--include-full-hashes`. |
 | `mask_visible_characters` | integer | Prefix length kept when masking. |
 | `external_lookups_performed` | integer | Always `0`; schema enforces the maximum. |

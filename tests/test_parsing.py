@@ -181,8 +181,6 @@ def test_config_validation() -> None:
         ParserConfig(max_line_bytes=8).validate()
     with pytest.raises(InputError):
         ParserConfig(max_count=0).validate()
-    with pytest.raises(InputError):
-        ParserConfig(strict_hashes=True, allow_plaintext_aggregation=True).validate()
 
 
 def test_missing_input_file_raises() -> None:
@@ -250,14 +248,11 @@ def test_detect_format_defaults_to_colon_for_garbage() -> None:
     assert detect_format(["garbage", "more garbage"]) is RecordFormat.COLON
 
 
-def test_permissive_mode_keeps_non_hex_tokens() -> None:
-    parser, records = parse(
-        "NotARealPassword!1:2\n".encode(),
-        strict_hashes=False,
-        allow_plaintext_aggregation=True,
-    )
-    assert [record.key for record in records] == ["notarealpassword!1"]
+def test_permissive_mode_rejects_non_hex_tokens() -> None:
+    parser, records = parse("NotARealPassword!1:2\n".encode(), strict_hashes=False)
+    assert records == []
     assert parser.stats.plaintext_candidates == 1
+    assert reasons(parser) == {MalformedReason.PLAINTEXT_SUSPECTED.value: 1}
 
 
 def test_permissive_mode_without_aggregation_rejects_plaintext() -> None:
