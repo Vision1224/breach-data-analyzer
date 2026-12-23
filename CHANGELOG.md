@@ -4,6 +4,43 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] - bounded-processing corrections (OH-14)
+
+Verification and corrections for the OH-14 assignment: external-merge bounds,
+deterministic aggregation, temporary-file cleanup and failure recovery.
+
+### Fixed
+
+* **Unbounded duplicate-group tracking.** `BoundedAggregator` kept every
+  duplicated key in a resident `set`, so resident memory grew with the number of
+  distinct duplicated digests regardless of `--max-memory-keys` — a 10-key buffer
+  retained 5 000 keys for a 5 000-key duplicated input. Spill runs now carry a
+  per-key record count (`<key>\\t<total>\\t<records>`); the merge sums that column
+  and counts keys with two or more records. `duplicate_groups` and
+  `duplicate_events` stay exact for every spill/merge shape, and the resident set
+  is gone (tracemalloc peak for 20 000 duplicated keys fell from ~3 MiB to
+  ~0.04 MiB at a 64-key cap).
+* **Cleanup could mask the run result.** `BoundedAggregator.close()` raised
+  `FileNotFoundError` when the temp directory had already been removed by an
+  external actor, which propagated out of `analyze()`'s `finally` block. `close()`
+  now treats a missing directory as already clean, stays idempotent, and never
+  raises from the cleanup path.
+
+### Changed
+
+* Spill and intermediate merge files are three-column `key<TAB>total<TAB>records`
+  text files. `docs/memory-model.md`, `docs/architecture.md` and
+  `docs/report-schema.md` document the record column and the exact bound
+  (`O(max_memory_keys)` plus `O(distinct keys / max_memory_keys)` run paths).
+
+### Tests
+
+* `tests/test_bounded_processing.py` adds 28 synthetic-hexadecimal-fixture tests
+  covering the merge fan-in open-file bound, duplicate-counter exactness across
+  caps and merge shapes, bounded duplicate memory, cleanup on the normal and
+  error paths, `close()` recovery when the temp directory vanishes, and
+  byte-stable, cap-invariant statistics.
+
 ## [Unreleased] - review corrections
 
 Corrections for the independent review of revision `29006cd`.

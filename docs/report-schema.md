@@ -68,8 +68,8 @@ Same counters as a single `inputs[]` entry, summed across files, plus
 | `duplicate_records` | integer | `records − unique_hashes`: records whose digest already appeared. |
 | `duplicate_ratio` | number | `duplicate_records / records`, in `[0, 1]`. |
 | `observations_per_unique` | number | `total_observations / unique_hashes`. |
-| `duplicate_groups` | integer | Distinct digests that were observed more than once. |
-| `duplicate_events` | integer | Individual duplicate collisions (buffer hits plus merge collisions). |
+| `duplicate_groups` | integer | Distinct digests that were observed more than once; computed exactly from summed per-key record counts during the merge, without a resident key set. |
+| `duplicate_events` | integer | Individual duplicate collisions (`total records − unique digests`), exact for any spill/merge shape. |
 | `spills` | integer | Buffer flushes to run files. |
 | `runs_created` | integer | Run files written, including intermediate merge outputs. |
 | `merge_rounds` | integer | Extra merge passes needed to respect `--merge-fan-in`. |

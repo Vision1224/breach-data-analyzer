@@ -19,20 +19,20 @@ sketches** for statistics.
 
 ```
 add(key, count):
-    buffer[key] += count
+    buffer[key] = (total + count, records + 1)   # records = source records for key
     if len(buffer) >= max_memory_keys:
-        write sorted(buffer.items()) to run-000NNN.tsv
+        write sorted(buffer.items()) to run-000NNN.tsv   # key<TAB>total<TAB>records
         buffer.clear()
 
 finish():
     if runs:
         write the remaining buffer as a final run
-        yield k-way merge of all runs, summing counts per key
+        yield k-way merge of all runs, summing total and records per key
     else:
         yield sorted(buffer)
 ```
 
-* Resident memory: `O(max_memory_keys)` entries of `(key, total)`.
+* Resident memory: `O(max_memory_keys)` entries of `(key, total, records)`.
 * Disk: one sorted text run per spill, `O(distinct keys)` total, deleted when the
   aggregator closes.
 * Merge: `heapq.merge` over one reader per run, so only `O(fan_in)` records are
@@ -43,6 +43,14 @@ Because merging only ever *sums* counts for equal keys, the result is exactly th
 same as the in-memory result. This equality is asserted in
 `tests/test_aggregator.py` (caps 1, 2, 7, 64, 10 000) and
 `tests/test_integration.py` (caps 250, 500, 50 000 on 20 000 digests).
+
+Each run line also carries the number of source records that collapsed into the
+key. Summing that column during the merge yields exact `duplicate_groups` (keys
+with two or more records) and `duplicate_events` (records beyond the first)
+without a resident set of keys. The previous implementation kept every
+duplicated key in memory, so the bound did not hold for heavily duplicated
+inputs; `tests/test_bounded_processing.py` pins the bounded behaviour.
+
 
 ### 2. Fixed-size statistics
 
@@ -67,12 +75,15 @@ histogram and Gini/entropy/HHI are reported as `null` rather than guessed.
 
 ```
 resident memory  =  O(max_memory_keys)  +  O(max_distinct_counts)
-                    + O(histogram_bins) + O(top_k)
+                    + O(histogram_bins) + O(top_k) + O(number of spill runs)
 ```
 
-None of these terms depends on file size, line count or line length. Line length
-is bounded separately by `--max-line-bytes`, and the reader never holds more than
-one line plus the drain chunk.
+The buffer, statistics and top-K terms do not depend on file size, line count or
+line length. The spill-run term is bounded by `distinct keys / max_memory_keys`;
+it is the list of run-file paths the merge still has to read, and it is the only
+term that grows with the dataset. Line length is bounded separately by
+`--max-line-bytes`, and the reader never holds more than one line plus the drain
+chunk.
 
 ## Measurements
 
@@ -118,7 +129,9 @@ modest hardware. A reasonable default for a laptop is 50 000 – 500 000 keys.
 * **Disk exhaustion**: spill runs need free space roughly equal to the run-file
   encoding of all distinct digests (≈ 50 bytes per digest). A full disk raises an
   `OSError` and the run aborts with exit code `1`; run files are cleaned up by
-  `close()` on the normal and error paths.
+  `close()` on the normal and error paths. `close()` is idempotent and tolerates a
+  temp directory already removed by an external actor, so cleanup never masks the
+  run result or the original exception.
 * **Merge depth**: with `--merge-fan-in 2` and many runs, merge rounds grow
   logarithmically; each round is still bounded in memory.
 * **Coarse statistics**: exceeding `--max-distinct-counts` degrades quantile

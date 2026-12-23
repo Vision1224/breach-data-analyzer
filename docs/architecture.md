@@ -15,8 +15,9 @@
                  ┌───────────────────▼────────────────────────┐
                  │ BoundedAggregator (aggregator.py)          │
                  │  • dict capped at max_memory_keys          │
-                 │  • sorted spill runs (run-000NNN.tsv)      │
+                 │  • sorted spill runs (key,total,records)   │
                  │  • k-way merge with fan-in rounds          │
+                 │  • bounded duplicate counters (no key set) │
                  └───────────────────┬────────────────────────┘
                                      │ (key, total) ordered by key
                  ┌───────────────────▼────────────────────────┐
