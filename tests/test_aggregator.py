@@ -158,7 +158,7 @@ def test_run_files_are_sorted_and_ascii(tmp_path: Path) -> None:
     list(aggregator.finish())
     run_files = sorted(name for name in os.listdir(tmp_path) if name.endswith(".tsv"))
     assert run_files
-    keys = [key for key, _ in _read_run(str(tmp_path / run_files[0]))]
+    keys = [key for key, _total, _records in _read_run(str(tmp_path / run_files[0]))]
     assert keys == sorted(keys)
     for name in run_files:
         (tmp_path / name).read_bytes().decode("ascii")
