@@ -1,0 +1,6 @@
+NotARealPassword!1:2
+synthetic-Token-42:2
+example$Value99:2
+placeHolder-Secret:2
+demo-Passphrase-1:2
+8ca9af3018edbeb9c25ade4d919b8ba494234853:2
