@@ -4,11 +4,14 @@ A dataset with ``U`` distinct keys normally needs ``O(U)`` memory to aggregate.
 :class:`BoundedAggregator` caps the resident dictionary at
 ``max_unique_in_memory`` entries: once the cap is reached the buffer is sorted
 and spilled to a run file, and the final result comes from a k-way merge over
-the runs. Resident memory is ``O(max_unique_in_memory)``; the on-disk
-footprint is ``O(U)`` and is removed when the aggregator closes.
+the runs. Resident memory is ``O(max_unique_in_memory)`` for the buffer plus
+``O(number of spill runs)`` for the run-path list (bounded by ``U``/cap); the
+on-disk footprint is ``O(U)`` and is removed when the aggregator closes.
 
-Runs are sorted ``<key>\\t<count>`` text files. Merging streams a line at a time,
-so the merge phase is bounded too.
+Runs are sorted ``<key>\\t<total>\\t<records>`` text files: the third column is the
+number of source records that collapsed into the key, which lets the merge count
+duplicate *groups* exactly without a resident set of keys. Merging streams a line
+at a time, so the merge phase is bounded too.
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ import os
 import shutil
 import tempfile
 from dataclasses import dataclass
-from typing import Dict, Iterable, Iterator, List, Optional, Set, Tuple
+from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 from .errors import ConfigurationError
 
@@ -29,6 +32,7 @@ MERGE_PREFIX = "merge-"
 RUN_SUFFIX = ".tsv"
 
 CountPair = Tuple[str, int]
+CountTriple = Tuple[str, int, int]
 
 
 @dataclass
@@ -85,8 +89,8 @@ class BoundedAggregator:
         self.temp_dir = temp_dir or tempfile.mkdtemp(prefix="bda-runs-")
         os.makedirs(self.temp_dir, exist_ok=True)
         self.stats = AggregationStats()
-        self._buffer: Dict[str, int] = {}
-        self._duplicate_groups: Set[str] = set()
+        self._buffer: Dict[str, List[int]] = {}
+        self._total_adds = 0
         self._runs: List[str] = []
         self._finished = False
         self._closed = False
@@ -97,18 +101,18 @@ class BoundedAggregator:
         self._require_open()
         if count < 0:
             raise ConfigurationError("count must be non-negative")
-        existing = self._buffer.get(key)
-        if existing is None:
-            self._buffer[key] = count
+        self._total_adds += 1
+        entry = self._buffer.get(key)
+        if entry is None:
+            self._buffer[key] = [count, 1]
             self.stats.peak_buffer_entries = max(
                 self.stats.peak_buffer_entries, len(self._buffer)
             )
             if len(self._buffer) >= self.max_unique_in_memory:
                 self._spill()
         else:
-            self._buffer[key] = existing + count
-            self.stats.duplicate_events += 1
-            self._duplicate_groups.add(key)
+            entry[0] += count
+            entry[1] += 1
 
     def extend(self, pairs: Iterable[CountPair]) -> None:
         """Consume an iterable of ``(key, count)`` pairs."""
@@ -123,15 +127,21 @@ class BoundedAggregator:
         """
         self._require_open()
         self._finished = True
+        distinct = 0
         if self._runs:
             if self._buffer:
                 self._spill()
             for key, total in self._merge_all():
+                distinct += 1
                 yield key, total
         else:
             for key in sorted(self._buffer):
-                yield key, self._buffer[key]
-        self.stats.duplicate_groups = len(self._duplicate_groups)
+                total, records = self._buffer[key]
+                if records >= 2:
+                    self.stats.duplicate_groups += 1
+                distinct += 1
+                yield key, total
+        self.stats.duplicate_events = max(self._total_adds - distinct, 0)
         self._buffer.clear()
 
     def as_sorted_list(self) -> List[CountPair]:
@@ -146,16 +156,19 @@ class BoundedAggregator:
         path = os.path.join(
             self.temp_dir, f"{RUN_PREFIX}{self.stats.spills:06d}{RUN_SUFFIX}"
         )
-        written = self._write_run(path, sorted(self._buffer.items()))
+        triples = (
+            (key, value[0], value[1]) for key, value in sorted(self._buffer.items())
+        )
+        written = self._write_run(path, triples)
         self.stats.bytes_spilled += written
         self._runs.append(path)
         self._buffer.clear()
 
-    def _write_run(self, path: str, pairs: Iterable[CountPair]) -> int:
+    def _write_run(self, path: str, triples: Iterable[CountTriple]) -> int:
         written = 0
         with open(path, "wb") as handle:
-            for key, total in pairs:
-                line = f"{key}\t{total}\n".encode("ascii")
+            for key, total, records in triples:
+                line = f"{key}\t{total}\t{records}\n".encode("ascii")
                 handle.write(line)
                 written += len(line)
         self.stats.runs_created += 1
@@ -180,38 +193,49 @@ class BoundedAggregator:
             self.stats.merge_rounds += 1
             runs = merged
         self._runs = runs
-        for key, total in self._merged(runs):
+        for key, total, records in self._merged(runs):
+            if records >= 2:
+                self.stats.duplicate_groups += 1
             yield key, total
-        self.stats.duplicate_groups = len(self._duplicate_groups)
 
-    def _merged(self, paths: List[str]) -> Iterator[CountPair]:
-        """K-way merge of sorted runs, summing counts for repeated keys."""
+    def _merged(self, paths: List[str]) -> Iterator[CountTriple]:
+        """K-way merge of sorted runs, summing counts and record counts per key."""
         streams = [_read_run(path) for path in paths]
         current_key: Optional[str] = None
         current_total = 0
-        for key, count in heapq.merge(*streams, key=lambda pair: pair[0]):
+        current_records = 0
+        for key, total, records in heapq.merge(*streams, key=lambda triple: triple[0]):
             if key == current_key:
-                current_total += count
-                self.stats.duplicate_events += 1
-                self._duplicate_groups.add(key)
+                current_total += total
+                current_records += records
             else:
                 if current_key is not None:
-                    yield current_key, current_total
+                    yield current_key, current_total, current_records
                 current_key = key
-                current_total = count
+                current_total = total
+                current_records = records
         if current_key is not None:
-            yield current_key, current_total
+            yield current_key, current_total, current_records
 
     # ------------------------------------------------------------------ lifecycle
     def close(self) -> None:
-        """Remove spill files and the owned temporary directory."""
+        """Remove spill files and the owned temporary directory.
+
+        Cleanup runs from ``finally`` blocks, so it must never raise: a temp
+        directory already removed by an external actor (crash-recovery tooling,
+        container teardown) is treated as already clean.
+        """
         if self._closed:
             return
         self._closed = True
         if self._owns_temp_dir:
             shutil.rmtree(self.temp_dir, ignore_errors=True)
             return
-        for name in os.listdir(self.temp_dir):
+        try:
+            names = os.listdir(self.temp_dir)
+        except OSError:
+            return
+        for name in names:
             if name.startswith(RUN_PREFIX) or name.startswith(MERGE_PREFIX):
                 try:
                     os.remove(os.path.join(self.temp_dir, name))
@@ -237,17 +261,19 @@ class BoundedAggregator:
             pass
 
 
-def _read_run(path: str) -> Iterator[CountPair]:
+def _read_run(path: str) -> Iterator[CountTriple]:
     with open(path, "rb") as handle:
         for raw in handle:
-            key, _, value = raw.partition(b"\t")
-            yield key.decode("ascii"), int(value)
+            key, _, rest = raw.partition(b"\t")
+            total_field, _, records_field = rest.partition(b"\t")
+            yield key.decode("ascii"), int(total_field), int(records_field)
 
 
 __all__ = [
     "AggregationStats",
     "BoundedAggregator",
     "CountPair",
+    "CountTriple",
     "DEFAULT_MAX_UNIQUE_IN_MEMORY",
     "DEFAULT_MERGE_FAN_IN",
 ]
