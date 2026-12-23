@@ -1,0 +1,447 @@
+"""Streaming, bounded-memory parser for hash-frequency datasets.
+
+Design constraints
+------------------
+* Memory use must not scale with file size or line length.
+* Every rejected line must be attributable to a stable reason code.
+* No raw content from a rejected line may leak into logs or reports.
+* The parser hashes the input while reading so callers get a reproducibility
+  digest for free.
+"""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import io
+import os
+from collections import Counter
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import BinaryIO, Dict, Iterator, List, Optional, Sequence, Tuple
+
+from .errors import InputError
+from .privacy import classify_hash, count_non_hex, looks_like_plaintext
+
+DEFAULT_MAX_LINE_BYTES = 4096
+DEFAULT_MAX_COUNT = 2**63 - 1
+
+
+class RecordFormat(str, Enum):
+    """Supported record layouts."""
+
+    AUTO = "auto"
+    COLON = "colon"            # <hash>:<count>
+    WHITESPACE = "whitespace"  # <hash><space|tab><count>
+    CSV = "csv"                # <hash>,<count>
+    PLAIN = "plain"            # <hash>  (implicit count of 1)
+
+    @classmethod
+    def choices(cls) -> Tuple[str, ...]:
+        return tuple(member.value for member in cls)
+
+
+class MalformedReason(str, Enum):
+    """Stable reason codes for rejected records."""
+
+    EMPTY_LINE = "empty_line"
+    MISSING_COUNT = "missing_count"
+    NON_INTEGER_COUNT = "non_integer_count"
+    NEGATIVE_COUNT = "negative_count"
+    ZERO_COUNT = "zero_count"
+    COUNT_TOO_LARGE = "count_too_large"
+    TOO_MANY_FIELDS = "too_many_fields"
+    INVALID_HASH_LENGTH = "invalid_hash_length"
+    INVALID_HASH_CHARSET = "invalid_hash_charset"
+    PLAINTEXT_SUSPECTED = "plaintext_suspected"
+    LINE_TOO_LONG = "line_too_long"
+    INVALID_ENCODING = "invalid_encoding"
+    BINARY_CONTENT = "binary_content"
+    UNSUPPORTED_FORMAT = "unsupported_format"
+
+
+@dataclass(frozen=True)
+class ParseIssue:
+    """A single rejected record. Contains no raw dataset content."""
+
+    line_number: int
+    reason: MalformedReason
+    detail: str = ""
+
+    def as_dict(self) -> Dict[str, object]:
+        return {
+            "line_number": self.line_number,
+            "reason": self.reason.value,
+            "detail": self.detail,
+        }
+
+
+@dataclass
+class ParseStats:
+    """Aggregate counters for one input stream."""
+
+    lines_read: int = 0
+    blank_lines: int = 0
+    header_lines: int = 0
+    records: int = 0
+    observations: int = 0
+    malformed: Counter = field(default_factory=Counter)
+    algorithms: Counter = field(default_factory=Counter)
+    bytes_read: int = 0
+    max_line_bytes: int = 0
+    plaintext_candidates: int = 0
+    uppercase_normalised: int = 0
+
+    @property
+    def malformed_total(self) -> int:
+        return sum(self.malformed.values())
+
+    def as_dict(self) -> Dict[str, object]:
+        return {
+            "lines_read": self.lines_read,
+            "blank_lines": self.blank_lines,
+            "header_lines": self.header_lines,
+            "records": self.records,
+            "observations": self.observations,
+            "malformed_total": self.malformed_total,
+            "malformed_by_reason": dict(sorted(self.malformed.items())),
+            "hash_algorithms": dict(sorted(self.algorithms.items())),
+            "bytes_read": self.bytes_read,
+            "max_line_bytes": self.max_line_bytes,
+            "plaintext_candidates": self.plaintext_candidates,
+            "uppercase_normalised": self.uppercase_normalised,
+        }
+
+
+@dataclass
+class ParserConfig:
+    """Tunables for :class:`StreamingParser`."""
+
+    record_format: RecordFormat = RecordFormat.AUTO
+    max_line_bytes: int = DEFAULT_MAX_LINE_BYTES
+    max_count: int = DEFAULT_MAX_COUNT
+    strict_hashes: bool = True
+    allow_plaintext_aggregation: bool = False
+    skip_blank_lines: bool = True
+    csv_has_header: bool = False
+    collect_issues_limit: int = 50
+
+    def validate(self) -> None:
+        if self.max_line_bytes < 32:
+            raise InputError("max_line_bytes must be >= 32")
+        if self.max_count < 1:
+            raise InputError("max_count must be >= 1")
+        if self.allow_plaintext_aggregation and self.strict_hashes:
+            raise InputError(
+                "allow_plaintext_aggregation contradicts strict_hashes; "
+                "disable strict_hashes explicitly to aggregate non-hash tokens"
+            )
+
+
+@dataclass(frozen=True)
+class ParsedRecord:
+    """An accepted record: a normalised lowercase key and its weight."""
+
+    key: str
+    count: int
+
+
+class StreamingParser:
+    """Incremental parser that never buffers more than one bounded line.
+
+    ``parse_path``/``parse_stream`` yield :class:`ParsedRecord` objects and
+    accumulate every rejected line in :attr:`stats` and :attr:`issues`.
+    """
+
+    def __init__(self, config: Optional[ParserConfig] = None) -> None:
+        self.config = config or ParserConfig()
+        self.config.validate()
+        self.stats = ParseStats()
+        self.issues: List[ParseIssue] = []
+        self.digest = hashlib.sha256()
+        self.detected_format: RecordFormat = (
+            RecordFormat.COLON
+            if self.config.record_format is RecordFormat.AUTO
+            else self.config.record_format
+        )
+        self._pending: List[bytes] = []
+        self._first_data_line = True
+
+    # ------------------------------------------------------------------ input
+    def parse_path(self, path: str) -> Iterator[ParsedRecord]:
+        """Parse a file, transparently decompressing ``*.gz``."""
+        if not os.path.exists(path):
+            raise InputError(f"input not found: {path}")
+        if not os.path.isfile(path):
+            raise InputError(f"input is not a regular file: {path}")
+        with open(path, "rb") as raw:
+            stream: BinaryIO = (
+                gzip.GzipFile(fileobj=raw, mode="rb") if path.endswith(".gz") else raw
+            )
+            try:
+                for record in self.parse_stream(stream):
+                    yield record
+            finally:
+                if stream is not raw:
+                    stream.close()
+
+    def parse_bytes(self, data: bytes) -> Iterator[ParsedRecord]:
+        """Parse an in-memory payload (used by tests)."""
+        return self.parse_stream(io.BytesIO(data))
+
+    def parse_stream(self, stream: BinaryIO) -> Iterator[ParsedRecord]:
+        """Parse any binary stream, enforcing the line-length bound."""
+        self._pending = []
+        self._first_data_line = True
+        self.detected_format = self._resolve_format(stream)
+        while True:
+            if self._pending:
+                raw_line = self._pending.pop(0)
+            else:
+                raw_line = stream.readline(self.config.max_line_bytes + 1)
+            if not raw_line:
+                break
+            self.stats.bytes_read += len(raw_line)
+            self.digest.update(raw_line)
+            self.stats.lines_read += 1
+            if len(raw_line) > self.config.max_line_bytes:
+                self._drain(stream)
+                self._reject(
+                    MalformedReason.LINE_TOO_LONG,
+                    f"record exceeded {self.config.max_line_bytes} bytes",
+                )
+                continue
+            self.stats.max_line_bytes = max(self.stats.max_line_bytes, len(raw_line))
+            if b"\x00" in raw_line:
+                self._reject(MalformedReason.BINARY_CONTENT, "NUL byte in record")
+                continue
+            try:
+                line = raw_line.decode("utf-8")
+            except UnicodeDecodeError:
+                self._reject(MalformedReason.INVALID_ENCODING, "record is not valid UTF-8")
+                continue
+            record = self._parse_line(line)
+            if record is not None:
+                yield record
+
+    # ------------------------------------------------------------------ internals
+    def _drain(self, stream: BinaryIO) -> None:
+        """Discard the remainder of an over-long line without buffering it."""
+        while True:
+            chunk = stream.readline(self.config.max_line_bytes + 1)
+            if not chunk:
+                return
+            self.stats.bytes_read += len(chunk)
+            self.digest.update(chunk)
+            if chunk.endswith(b"\n"):
+                return
+
+    def _resolve_format(self, stream: BinaryIO) -> RecordFormat:
+        if self.config.record_format is not RecordFormat.AUTO:
+            return self.config.record_format
+        seekable = stream.seekable()
+        position = stream.tell() if seekable else 0
+        sample: List[str] = []
+        sampled_raw: List[bytes] = []
+        while len(sample) < 20:
+            raw = stream.readline(self.config.max_line_bytes + 1)
+            if not raw:
+                break
+            sampled_raw.append(raw)
+            try:
+                text = raw.decode("utf-8").strip()
+            except UnicodeDecodeError:
+                continue
+            if text:
+                sample.append(text)
+        if seekable:
+            stream.seek(position)
+        else:
+            self._pending.extend(sampled_raw)
+        return detect_format(sample)
+
+    def _parse_line(self, line: str) -> Optional[ParsedRecord]:
+        text = line.strip()
+        if not text:
+            self.stats.blank_lines += 1
+            if self.config.skip_blank_lines:
+                return None
+            self._reject(MalformedReason.EMPTY_LINE, "blank record")
+            return None
+
+        fmt = self.detected_format
+        if fmt is RecordFormat.COLON:
+            fields = text.split(":")
+        elif fmt is RecordFormat.WHITESPACE:
+            fields = text.split()
+        elif fmt is RecordFormat.CSV:
+            fields = [part.strip() for part in text.split(",")]
+        elif fmt is RecordFormat.PLAIN:
+            fields = [text]
+        else:  # pragma: no cover - defensive
+            self._reject(MalformedReason.UNSUPPORTED_FORMAT, f"unknown format {fmt}")
+            return None
+
+        is_first = self._first_data_line
+        self._first_data_line = False
+        if (
+            fmt is RecordFormat.CSV
+            and is_first
+            and self.config.csv_has_header
+            and (len(fields) < 2 or not _is_int(fields[-1]))
+        ):
+            self.stats.header_lines += 1
+            return None
+
+        if len(fields) > 2:
+            self._reject(
+                MalformedReason.TOO_MANY_FIELDS,
+                f"expected at most 2 fields, found {len(fields)}",
+            )
+            return None
+
+        normalised = self._validate_key(fields[0].strip())
+        if normalised is None:
+            return None
+
+        if fmt is RecordFormat.PLAIN:
+            count = 1
+        else:
+            count_field = fields[1].strip() if len(fields) > 1 else ""
+            parsed_count = self._parse_count(count_field)
+            if parsed_count is None:
+                return None
+            count = parsed_count
+
+        self.stats.records += 1
+        self.stats.observations += count
+        self.stats.algorithms[classify_hash(normalised) or "unknown"] += 1
+        return ParsedRecord(key=normalised, count=count)
+
+    def _parse_count(self, field: str) -> Optional[int]:
+        if not field:
+            self._reject(MalformedReason.MISSING_COUNT, "no frequency field")
+            return None
+        if field.startswith("-"):
+            self._reject(MalformedReason.NEGATIVE_COUNT, "frequency must be >= 0")
+            return None
+        if not _is_int(field):
+            self._reject(MalformedReason.NON_INTEGER_COUNT, "frequency is not an integer")
+            return None
+        value = int(field, 10)
+        if value == 0:
+            self._reject(MalformedReason.ZERO_COUNT, "frequency must be >= 1")
+            return None
+        if value > self.config.max_count:
+            self._reject(
+                MalformedReason.COUNT_TOO_LARGE, f"frequency exceeds {self.config.max_count}"
+            )
+            return None
+        return value
+
+    def _validate_key(self, field: str) -> Optional[str]:
+        if not field:
+            self._reject(MalformedReason.INVALID_HASH_CHARSET, "empty key field")
+            return None
+        if self.config.strict_hashes:
+            if classify_hash(field) is None:
+                if count_non_hex(field) > 0:
+                    self.stats.plaintext_candidates += 1
+                    self._reject(
+                        MalformedReason.PLAINTEXT_SUSPECTED,
+                        "non-hexadecimal token rejected by privacy guard",
+                    )
+                else:
+                    self._reject(
+                        MalformedReason.INVALID_HASH_LENGTH,
+                        f"hex length {len(field)} is not a supported digest length",
+                    )
+                return None
+            normalised = field.lower()
+            if normalised != field:
+                self.stats.uppercase_normalised += 1
+            return normalised
+
+        if looks_like_plaintext(field):
+            self.stats.plaintext_candidates += 1
+            if not self.config.allow_plaintext_aggregation:
+                self._reject(
+                    MalformedReason.PLAINTEXT_SUSPECTED,
+                    "non-hash token refused because plaintext aggregation is disabled",
+                )
+                return None
+        normalised = field.lower()
+        if normalised != field:
+            self.stats.uppercase_normalised += 1
+        return normalised
+
+    def _reject(self, reason: MalformedReason, detail: str) -> None:
+        self.stats.malformed[reason.value] += 1
+        if len(self.issues) < self.config.collect_issues_limit:
+            self.issues.append(ParseIssue(self.stats.lines_read, reason, detail))
+
+
+def _is_int(value: str) -> bool:
+    """Strict decimal-integer test: ASCII digits only, no sign or separators."""
+    return bool(value) and value.isascii() and value.isdigit()
+
+
+def detect_format(sample: Sequence[str]) -> RecordFormat:
+    """Infer the record layout from a bounded sample of non-empty lines.
+
+    Each candidate format is credited for every sample line it can parse; ties
+    are broken by ``_FORMAT_ORDER`` so the result is deterministic.
+    """
+    if not sample:
+        return RecordFormat.COLON
+    scores = {
+        RecordFormat.COLON: sum(1 for line in sample if _scores_colon(line)),
+        RecordFormat.WHITESPACE: sum(1 for line in sample if _scores_whitespace(line)),
+        RecordFormat.CSV: sum(1 for line in sample if _scores_csv(line)),
+        RecordFormat.PLAIN: sum(1 for line in sample if classify_hash(line.strip()) is not None),
+    }
+    best = max(_FORMAT_ORDER, key=lambda fmt: (scores[fmt], -_FORMAT_ORDER.index(fmt)))
+    if scores[best] == 0:
+        return RecordFormat.COLON
+    return best
+
+
+_FORMAT_ORDER = (
+    RecordFormat.COLON,
+    RecordFormat.WHITESPACE,
+    RecordFormat.CSV,
+    RecordFormat.PLAIN,
+)
+
+
+def _scores_colon(line: str) -> bool:
+    parts = line.split(":")
+    return (
+        len(parts) == 2
+        and classify_hash(parts[0].strip()) is not None
+        and _is_int(parts[1].strip())
+    )
+
+
+def _scores_whitespace(line: str) -> bool:
+    parts = line.split()
+    return len(parts) == 2 and classify_hash(parts[0]) is not None and _is_int(parts[1])
+
+
+def _scores_csv(line: str) -> bool:
+    parts = [part.strip() for part in line.split(",")]
+    return len(parts) == 2 and classify_hash(parts[0]) is not None and _is_int(parts[1])
+
+
+__all__ = [
+    "DEFAULT_MAX_COUNT",
+    "DEFAULT_MAX_LINE_BYTES",
+    "MalformedReason",
+    "ParseIssue",
+    "ParseStats",
+    "ParsedRecord",
+    "ParserConfig",
+    "RecordFormat",
+    "StreamingParser",
+    "detect_format",
+]

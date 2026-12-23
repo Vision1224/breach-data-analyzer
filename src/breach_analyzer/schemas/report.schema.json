@@ -1,0 +1,333 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Vision1224/breach-data-analyzer/schemas/report.schema.json",
+  "title": "Breach Data Analyzer report",
+  "description": "Schema 1.0 of the offline hash-frequency analysis report.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "tool",
+    "run",
+    "inputs",
+    "parsing",
+    "aggregation",
+    "frequency",
+    "privacy",
+    "status",
+    "warnings"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "enum": ["1.0"] },
+    "tool": {
+      "type": "object",
+      "required": ["name", "version", "runtime"],
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "string" },
+        "runtime": {
+          "type": ["object", "null"],
+          "required": ["python", "implementation", "platform"],
+          "properties": {
+            "python": { "type": "string" },
+            "implementation": { "type": "string" },
+            "platform": { "type": "string" }
+          }
+        }
+      }
+    },
+    "run": {
+      "type": "object",
+      "required": [
+        "generated_at",
+        "deterministic",
+        "duration_seconds",
+        "peak_rss_bytes",
+        "parameters"
+      ],
+      "properties": {
+        "generated_at": { "type": ["string", "null"] },
+        "deterministic": { "type": "boolean" },
+        "duration_seconds": { "type": ["number", "null"], "minimum": 0 },
+        "peak_rss_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "parameters": {
+          "type": "object",
+          "required": [
+            "record_format",
+            "max_line_bytes",
+            "max_count",
+            "strict_hashes",
+            "max_unique_in_memory",
+            "merge_fan_in",
+            "top_k",
+            "include_full_hashes",
+            "deterministic"
+          ],
+          "properties": {
+            "record_format": {
+              "type": "string",
+              "enum": ["auto", "colon", "whitespace", "csv", "plain"]
+            },
+            "max_line_bytes": { "type": "integer", "minimum": 32 },
+            "max_count": { "type": "integer", "minimum": 1 },
+            "strict_hashes": { "type": "boolean" },
+            "allow_plaintext_aggregation": { "type": "boolean" },
+            "csv_has_header": { "type": "boolean" },
+            "max_unique_in_memory": { "type": "integer", "minimum": 1 },
+            "merge_fan_in": { "type": "integer", "minimum": 2 },
+            "top_k": { "type": "integer", "minimum": 0 },
+            "max_distinct_counts": { "type": "integer", "minimum": 1 },
+            "histogram_bins": { "type": "integer", "minimum": 8 },
+            "include_full_hashes": { "type": "boolean" },
+            "mask_visible": { "type": "integer", "minimum": 0 },
+            "max_malformed_ratio": { "type": "number", "minimum": 0, "maximum": 1 },
+            "max_plaintext_ratio": { "type": "number", "minimum": 0, "maximum": 1 },
+            "fail_on_unsafe": { "type": "boolean" },
+            "deterministic": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "inputs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "size_bytes",
+          "sha256",
+          "format_detected",
+          "lines_read",
+          "records",
+          "observations",
+          "malformed_total",
+          "malformed_by_reason",
+          "hash_algorithms",
+          "issues"
+        ],
+        "properties": {
+          "path": { "type": "string" },
+          "size_bytes": { "type": "integer", "minimum": 0 },
+          "sha256": { "type": "string" },
+          "format_detected": {
+            "type": "string",
+            "enum": ["colon", "whitespace", "csv", "plain"]
+          },
+          "lines_read": { "type": "integer", "minimum": 0 },
+          "blank_lines": { "type": "integer", "minimum": 0 },
+          "header_lines": { "type": "integer", "minimum": 0 },
+          "records": { "type": "integer", "minimum": 0 },
+          "observations": { "type": "integer", "minimum": 0 },
+          "malformed_total": { "type": "integer", "minimum": 0 },
+          "malformed_by_reason": {
+            "type": "object",
+            "additionalProperties": { "type": "integer", "minimum": 0 }
+          },
+          "hash_algorithms": {
+            "type": "object",
+            "additionalProperties": { "type": "integer", "minimum": 0 }
+          },
+          "bytes_read": { "type": "integer", "minimum": 0 },
+          "max_line_bytes": { "type": "integer", "minimum": 0 },
+          "plaintext_candidates": { "type": "integer", "minimum": 0 },
+          "uppercase_normalised": { "type": "integer", "minimum": 0 },
+          "issues": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["line_number", "reason"],
+              "properties": {
+                "line_number": { "type": "integer", "minimum": 0 },
+                "reason": { "type": "string" },
+                "detail": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "parsing": {
+      "type": "object",
+      "required": [
+        "lines_read",
+        "records",
+        "observations",
+        "malformed_total",
+        "malformed_by_reason",
+        "formats_detected"
+      ],
+      "properties": {
+        "lines_read": { "type": "integer", "minimum": 0 },
+        "blank_lines": { "type": "integer", "minimum": 0 },
+        "header_lines": { "type": "integer", "minimum": 0 },
+        "records": { "type": "integer", "minimum": 0 },
+        "observations": { "type": "integer", "minimum": 0 },
+        "malformed_total": { "type": "integer", "minimum": 0 },
+        "malformed_by_reason": {
+          "type": "object",
+          "additionalProperties": { "type": "integer", "minimum": 0 }
+        },
+        "hash_algorithms": {
+          "type": "object",
+          "additionalProperties": { "type": "integer", "minimum": 0 }
+        },
+        "bytes_read": { "type": "integer", "minimum": 0 },
+        "max_line_bytes": { "type": "integer", "minimum": 0 },
+        "plaintext_candidates": { "type": "integer", "minimum": 0 },
+        "uppercase_normalised": { "type": "integer", "minimum": 0 },
+        "formats_detected": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["colon", "whitespace", "csv", "plain"] }
+        }
+      }
+    },
+    "aggregation": {
+      "type": "object",
+      "required": [
+        "unique_hashes",
+        "total_observations",
+        "duplicate_records",
+        "duplicate_ratio",
+        "spills",
+        "merge_rounds",
+        "memory_bound_entries",
+        "peak_buffer_entries"
+      ],
+      "properties": {
+        "unique_hashes": { "type": "integer", "minimum": 0 },
+        "total_observations": { "type": "integer", "minimum": 0 },
+        "duplicate_records": { "type": "integer", "minimum": 0 },
+        "observations_per_unique": { "type": "number", "minimum": 0 },
+        "duplicate_ratio": { "type": "number", "minimum": 0, "maximum": 1 },
+        "duplicate_groups": { "type": "integer", "minimum": 0 },
+        "duplicate_events": { "type": "integer", "minimum": 0 },
+        "spills": { "type": "integer", "minimum": 0 },
+        "runs_created": { "type": "integer", "minimum": 0 },
+        "merge_rounds": { "type": "integer", "minimum": 0 },
+        "peak_buffer_entries": { "type": "integer", "minimum": 0 },
+        "bytes_spilled": { "type": "integer", "minimum": 0 },
+        "memory_bound_entries": { "type": "integer", "minimum": 1 },
+        "merge_fan_in": { "type": "integer", "minimum": 2 }
+      }
+    },
+    "frequency": {
+      "type": "object",
+      "required": [
+        "unique_hashes",
+        "total_observations",
+        "min_count",
+        "max_count",
+        "mean_count",
+        "median_count",
+        "p90_count",
+        "p95_count",
+        "p99_count",
+        "stddev_count",
+        "gini",
+        "entropy_bits",
+        "hhi",
+        "quantile_method",
+        "histogram",
+        "top_hashes"
+      ],
+      "properties": {
+        "unique_hashes": { "type": "integer", "minimum": 0 },
+        "total_observations": { "type": "integer", "minimum": 0 },
+        "min_count": { "type": ["integer", "null"], "minimum": 1 },
+        "max_count": { "type": ["integer", "null"], "minimum": 1 },
+        "mean_count": { "type": "number", "minimum": 0 },
+        "median_count": { "type": ["number", "null"], "minimum": 0 },
+        "p90_count": { "type": ["number", "null"], "minimum": 0 },
+        "p95_count": { "type": ["number", "null"], "minimum": 0 },
+        "p99_count": { "type": ["number", "null"], "minimum": 0 },
+        "stddev_count": { "type": "number", "minimum": 0 },
+        "coefficient_of_variation": { "type": ["number", "null"], "minimum": 0 },
+        "gini": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "entropy_bits": { "type": ["number", "null"], "minimum": 0 },
+        "effective_unique": { "type": ["number", "null"], "minimum": 0 },
+        "hhi": { "type": ["number", "null"], "minimum": 0, "maximum": 10000 },
+        "top_k_share": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "top_k": { "type": "integer", "minimum": 0 },
+        "quantile_method": {
+          "type": "string",
+          "enum": ["exact_nearest_rank", "log_histogram", "none"]
+        },
+        "distribution_detail": { "type": "string", "enum": ["exact", "coarse"] },
+        "distinct_count_values": { "type": ["integer", "null"], "minimum": 0 },
+        "histogram": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["lower", "upper", "keys", "label"],
+            "properties": {
+              "lower": { "type": "integer", "minimum": 1 },
+              "upper": { "type": "integer", "minimum": 1 },
+              "keys": { "type": "integer", "minimum": 0 },
+              "label": { "type": "string" }
+            }
+          }
+        },
+        "top_hashes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["rank", "hash_prefix", "count", "share"],
+            "properties": {
+              "rank": { "type": "integer", "minimum": 1 },
+              "hash_prefix": { "type": "string" },
+              "hash": { "type": "string" },
+              "count": { "type": "integer", "minimum": 1 },
+              "share": { "type": "number", "minimum": 0, "maximum": 1 }
+            }
+          }
+        }
+      }
+    },
+    "privacy": {
+      "type": "object",
+      "required": [
+        "mode",
+        "plaintext_candidates_rejected",
+        "digests_masked",
+        "external_lookups_performed",
+        "network_access",
+        "credential_cracking",
+        "raw_record_content_in_report"
+      ],
+      "properties": {
+        "mode": { "type": "string", "enum": ["strict-hashes", "permissive"] },
+        "plaintext_candidates_rejected": { "type": "integer", "minimum": 0 },
+        "plaintext_tokens_aggregated": { "type": "boolean" },
+        "digests_masked": { "type": "boolean" },
+        "mask_visible_characters": { "type": "integer", "minimum": 0 },
+        "external_lookups_performed": { "type": "integer", "minimum": 0, "maximum": 0 },
+        "network_access": { "type": "string" },
+        "credential_cracking": { "type": "string" },
+        "raw_record_content_in_report": { "type": "boolean" },
+        "inputs_are_synthetic": { "type": "boolean" },
+        "files_scanned": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "status": {
+      "type": "object",
+      "required": [
+        "malformed_ratio",
+        "malformed_threshold",
+        "threshold_exceeded",
+        "records_parsed",
+        "result"
+      ],
+      "properties": {
+        "malformed_ratio": { "type": "number", "minimum": 0, "maximum": 1 },
+        "malformed_threshold": { "type": "number", "minimum": 0, "maximum": 1 },
+        "threshold_exceeded": { "type": "boolean" },
+        "records_parsed": { "type": "integer", "minimum": 0 },
+        "result": { "type": "string", "enum": ["pass", "fail"] }
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

@@ -1,2 +1,315 @@
 # breach-data-analyzer
-Python tool for analyzing password breach datasets
+
+Privacy-preserving, offline analysis toolkit for **synthetic** hash-frequency datasets.
+
+`breach-data-analyzer` reads `hash → frequency` records, aggregates duplicates in
+bounded memory, classifies every malformed line, computes distribution statistics
+and emits JSON, plain-text and Markdown reports. It runs on the Python standard
+library alone and never touches the network.
+
+[![CI](https://github.com/Vision1224/breach-data-analyzer/actions/workflows/ci.yml/badge.svg)](https://github.com/Vision1224/breach-data-analyzer/actions/workflows/ci.yml)
+
+```console
+$ breach-analyzer generate --out data.txt --unique 25000 --observations 500000 --seed 20260101
+$ breach-analyzer analyze data.txt --max-memory-keys 500 --report-dir reports/
+```
+
+---
+
+## Scope and ethics (read this first)
+
+This project exists to demonstrate **data-engineering technique**, not to enable
+harm. Its boundaries are enforced in code, not only in prose:
+
+| Boundary | How it is enforced |
+| --- | --- |
+| Synthetic data only | The bundled generator is the only supported source of input; every fixture is fabricated. |
+| No plaintext secrets | The parser accepts only well-formed hex digests. Non-hex tokens are counted and discarded, and never stored, logged or echoed. |
+| No brute force | There is no wordlist, no digest resolver and no cracking helper anywhere in the package (asserted by a test). |
+| No external lookups | No networking module is imported by the package (asserted by a test); the privacy block of every report states `external_lookups_performed: 0`. |
+| No account identification | The toolkit only ever handles digests and integer counts. There is no identity, email or username field. |
+| No silent ingestion of real dumps | If more than `--max-plaintext-ratio` (default 25 %) of lines look like plaintext secrets, the run is **refused** with exit code `3`. |
+
+See [docs/ethics.md](docs/ethics.md) and [SECURITY.md](SECURITY.md).
+
+## What it does
+
+| Capability | Implementation |
+| --- | --- |
+| Streaming parsing | Line-at-a-time reader with a hard `--max-line-bytes` bound; gzip inputs are decompressed on the fly. |
+| Format handling | Auto-detects `hash:count`, `hash<tab or space>count`, `hash,count` and bare-hash files. |
+| Duplicate aggregation | Within-file, across-file and across-spill-run aggregation, verified to be identical in every configuration. |
+| Bounded memory | Resident dictionary capped by `--max-memory-keys`; overflow is sorted and spilled to run files, then k-way merged (with multi-round merging for large fan-in). |
+| Frequency statistics | min, median, p90/p95/p99, mean, standard deviation, coefficient of variation, Gini, Shannon entropy, effective unique keys, HHI, top-K share and a log-scale histogram. |
+| Malformed-record detection | 14 stable reason codes with per-file counts and bounded line-number evidence (no raw content). |
+| Reporting | Canonical JSON (schema 1.0), aligned plain text, and Markdown — all rendered from one report dictionary. |
+| Reproducibility | Seeded generator, `--deterministic` reports, SHA-256 of every input stream, regenerable fixtures and examples. |
+
+## Install
+
+No runtime dependencies. Python 3.9 – 3.13.
+
+```console
+$ git clone https://github.com/Vision1224/breach-data-analyzer.git
+$ cd breach-data-analyzer
+$ python -m venv .venv && . .venv/bin/activate
+$ pip install -e ".[dev]"
+```
+
+Or without installing (the package works straight from `src/`):
+
+```console
+$ PYTHONPATH=src python -m breach_analyzer version
+```
+
+## Quickstart
+
+```console
+# 1. Fabricate a dataset: 25 000 digests, 500 000 observations, 8 % duplicate
+#    records, 2 % malformed records, 0.5 % password-shaped decoys.
+$ breach-analyzer generate --out demo/output/dataset.txt \
+    --seed 20260101 --unique 25000 --observations 500000 \
+    --duplicate-rate 0.08 --malformed-rate 0.02 --plaintext-rate 0.005 \
+    --distribution lognormal
+
+# 2. Analyse it with a 500-key resident buffer, writing all three report formats.
+$ breach-analyzer analyze demo/output/dataset.txt \
+    --max-memory-keys 500 --report-dir demo/output/reports
+
+# 3. Validate the JSON report against the published schema.
+$ breach-analyzer validate-report demo/output/reports/report.json
+OK demo/output/reports/report.json conforms to .../report.schema.json (schema 1.0)
+```
+
+A complete, self-checking demonstration (generation → bounded analysis → schema
+validation) runs in about a second:
+
+```console
+$ make demo
+```
+
+## Sample output
+
+Trimmed from [`docs/examples/report-duplicates.txt`](docs/examples/report-duplicates.txt),
+which aggregates three fixtures (one file plus two overlapping files):
+
+```text
+==============================================================================
+ BREACH-DATA-ANALYZER  ·  OFFLINE HASH-FREQUENCY REPORT
+ tool 1.0.0  ·  schema 1.0
+==============================================================================
+generated .................................... suppressed (deterministic mode)
+inputs .................................................... 3 file(s), 1.0 KiB
+
+INPUTS
+------------------------------------------------------------------------------
+  path                                    size  format       records    bad
+  fixtures/duplicates.txt                688 B  colon             16      0
+  fixtures/overlap_a.txt                 172 B  colon              4      0
+  fixtures/overlap_b.txt                 172 B  colon              4      0
+
+AGGREGATION  (bounded memory, external merge)
+------------------------------------------------------------------------------
+  unique hashes ........................................................... 10
+  total observations ...................................................... 90
+  duplicate records ................................... 14 (58.33% of records)
+  observations per digest .................................................. 9
+  duplicate merge events .................................................. 14
+  spill runs ............................................................... 0
+  resident buffer cap .................................. 50,000 keys (peak 10)
+
+FREQUENCY DISTRIBUTION
+------------------------------------------------------------------------------
+  min / median / mean .............................................. 1 / 6 / 9
+  gini .............................................................. 0.3978
+  shannon entropy ................................................ 2.9206 bits
+  effective unique keys ................................................. 7.57
+  HHI (0-10000) .................................................... 1,511.1111
+  histogram
+                         1        1  #############
+                       4-7        2  ###########################
+                     16-31        3  ########################################
+  most frequent digests (masked)
+      1. 31864f…               18  20.00%
+      2. 339b48…               17  18.89%
+
+PRIVACY
+------------------------------------------------------------------------------
+  validation mode .............................................. strict-hashes
+  plaintext candidates rejected ............................................ 0
+  external lookups ......................................................... 0
+  network access ........................................ none (fully offline)
+```
+
+## Bounded memory, measured
+
+`--max-memory-keys` caps the resident aggregation dictionary. When it fills, the
+buffer is sorted and written to a run file; the final result comes from a k-way
+merge of the runs. Resident memory is therefore `O(max-memory-keys)` while disk
+usage is `O(unique digests)` and is cleaned up automatically.
+
+Measured on the demo workload (2 files, 54 000 records, 25 000 unique digests,
+1 018 460 observations, 2.4 MB of input) on CPython 3.13 / Linux:
+
+| Configuration | Peak resident buffer | Spill runs | Merge rounds | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| `--max-memory-keys 500` | 500 | 108 | 1 | 24.6 MiB |
+| `--max-memory-keys 100000` | 25 000 | 0 | 0 | 27.7 MiB |
+
+The frequency statistics, unique count and observation totals are **identical**
+in both runs — spilling changes resource usage, never results. The demo asserts
+this on every invocation, and `tests/test_integration.py` repeats it on a
+20 000-digest dataset with caps of 250, 500 and 50 000.
+
+Details, including the memory-bound derivation: [docs/memory-model.md](docs/memory-model.md).
+
+## Command-line reference
+
+```
+breach-analyzer <command> [options]
+
+  analyze          analyse one or more dataset files
+  generate         write a reproducible synthetic dataset
+  validate-report  validate a JSON report against the published schema
+  version          print version and environment information
+```
+
+Frequently used `analyze` options (full list in [docs/usage.md](docs/usage.md)):
+
+| Option | Default | Purpose |
+| --- | --- | --- |
+| `--input-format` | `auto` | `auto`, `colon`, `whitespace`, `csv`, `plain` |
+| `--report-format` | `text` | `text`, `json`, `markdown` |
+| `--report-dir DIR` | – | write `report.json`, `report.txt`, `report.md` |
+| `--max-memory-keys N` | `50000` | resident aggregation cap |
+| `--merge-fan-in N` | `32` | runs merged per pass |
+| `--top-k N` | `10` | most frequent digests to report |
+| `--max-line-bytes N` | `4096` | hard per-line bound |
+| `--strict-hashes` / `--no-strict-hashes` | on | require well-formed hex digests |
+| `--include-full-hashes` | off | disable digest masking |
+| `--max-malformed-ratio F` | `0.5` | malformed share that flips the verdict to FAIL |
+| `--max-plaintext-ratio F` | `0.25` | plaintext share that triggers refusal |
+| `--deterministic` | off | omit timestamps/durations/RSS for byte-stable output |
+
+Exit codes: `0` success, `1` configuration or input error, `2` malformed
+threshold exceeded, `3` input refused by the privacy guard, `4` report
+validation failure.
+
+## Report contract
+
+Reports are versioned documents (`schema_version: "1.0"`) with ten top-level
+sections: `schema_version`, `tool`, `run`, `inputs`, `parsing`, `aggregation`,
+`frequency`, `privacy`, `status`, `warnings`.
+
+* Machine-readable schema: [`src/breach_analyzer/schemas/report.schema.json`](src/breach_analyzer/schemas/report.schema.json)
+* Field-by-field reference: [docs/report-schema.md](docs/report-schema.md)
+* Reference artifacts: [`docs/examples/`](docs/examples)
+
+`breach-analyzer validate-report` enforces the schema using a dependency-free
+validator, so a report can be checked in any environment that can run the tool.
+
+## Malformed records
+
+Every rejected line is classified with one of fourteen stable reason codes
+(`empty_line`, `missing_count`, `non_integer_count`, `negative_count`,
+`zero_count`, `count_too_large`, `too_many_fields`, `invalid_hash_length`,
+`invalid_hash_charset`, `plaintext_suspected`, `line_too_long`,
+`invalid_encoding`, `binary_content`, `unsupported_format`).
+
+Counts are reported per file and in aggregate; up to `--issues-limit` individual
+records are retained with **line number and reason only** — never the content.
+Full table: [docs/formats.md](docs/formats.md).
+
+## Architecture
+
+```text
+                    ┌──────────────┐
+   dataset files ──▶│ parsing.py   │  bounded line reader, format detection,
+   (*.txt, *.gz)    │              │  hash validation, malformed classification
+                    └──────┬───────┘
+                           │ (key, count)
+                    ┌──────▼───────┐      spill runs (sorted)
+                    │aggregator.py │◀──────────────────────┐
+                    │ bounded dict │  external merge sort  │
+                    └──────┬───────┘───────────────────────┘
+                           │ (key, total) sorted
+                    ┌──────▼───────┐
+                    │  stats.py    │  exact totals, count-frequency table,
+                    │              │  log histogram, bounded top-K
+                    └──────┬───────┘
+                    ┌──────▼───────┐
+                    │reporting.py  │  JSON / text / Markdown from one dict
+                    └──────┬───────┘
+                    ┌──────▼───────┐
+                    │ schema.py    │  report validation
+                    └──────────────┘
+```
+
+| Module | Responsibility |
+| --- | --- |
+| `privacy.py` | digest classification, masking, plaintext heuristics |
+| `parsing.py` | streaming parser, formats, malformed reason codes |
+| `aggregator.py` | bounded aggregation, spill files, k-way merge |
+| `stats.py` | quantiles, Gini, entropy, HHI, histogram, top-K |
+| `analysis.py` | pipeline orchestration and privacy enforcement |
+| `reporting.py` | report assembly and three renderers |
+| `schema.py` | dependency-free JSON Schema subset validator |
+| `generator.py` | seeded synthetic dataset generator |
+| `memory.py` | RSS measurement helpers |
+| `cli.py` | argument parsing, exit codes, report routing |
+
+More detail: [docs/architecture.md](docs/architecture.md).
+
+## Tests
+
+```console
+$ python -m pytest            # 215 tests, ~3 s
+$ python -m pytest --cov=breach_analyzer --cov-report=term-missing   # 96 % statements
+```
+
+Coverage of the suite:
+
+* **Positive paths** — every input format, gzip, multi-file runs, every statistic.
+* **Negative paths** — each malformed reason code, invalid options, missing files.
+* **Failure paths** — privacy refusal, threshold breach, schema violations, bad CLI usage.
+* **Invariants** — spilled and in-memory runs agree; deterministic reports are byte-identical;
+  resident buffer never exceeds the cap; the package imports no networking module.
+
+## Reproducibility
+
+```console
+$ make fixtures   # regenerate fixtures/ byte-for-byte
+$ make examples   # regenerate docs/examples/ byte-for-byte
+$ git diff --exit-code
+```
+
+Both scripts are deterministic; CI fails if regenerating them changes a tracked
+file. `--deterministic` reports exclude timestamps, durations, RSS and runtime
+details, so two runs on the same inputs produce identical bytes.
+
+## Documentation
+
+| Document | Contents |
+| --- | --- |
+| [docs/usage.md](docs/usage.md) | full CLI reference, recipes, exit codes |
+| [docs/formats.md](docs/formats.md) | input layouts, malformed reason codes, parsing rules |
+| [docs/memory-model.md](docs/memory-model.md) | bounded-memory design and measurements |
+| [docs/report-schema.md](docs/report-schema.md) | every report field |
+| [docs/architecture.md](docs/architecture.md) | module map, data flow, design decisions |
+| [docs/ethics.md](docs/ethics.md) | privacy scope and responsible-use statement |
+| [fixtures/README.md](fixtures/README.md) | what each synthetic fixture exercises |
+| [CHANGELOG.md](CHANGELOG.md) | release history |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | development workflow |
+| [SECURITY.md](SECURITY.md) | security model and reporting |
+
+## Non-goals
+
+* Resolving digests, matching against real breaches, or inferring identities.
+* Parsing arbitrary breach-dump schemas (emails, salts, usernames). Only
+  `digest → frequency` records are in scope, and only synthetic ones.
+* Distributed or GPU acceleration. This is a single-process, deterministic tool.
+* Serving data over a network. Every report is a local file or stdout.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
