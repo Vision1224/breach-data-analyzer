@@ -47,6 +47,21 @@ _MALFORMED_NUMBER_RE = re.compile(
     re.VERBOSE,
 )
 
+#: Length range of a PIN-like value: a four-digit PIN up to a ten-digit phone
+#: number or date. Length alone never condemns a value; see
+#: :func:`is_well_known_pin` and the count-shape guard.
+PIN_MIN_DIGITS = 4
+PIN_MAX_DIGITS = 10
+
+#: Day/month/year shapes people use as passwords: DDMMYYYY or MMDDYYYY.
+_DATE_SHAPE_RE = re.compile(
+    r"""^(?:
+          (?:0[1-9]|[12][0-9]|3[01])(?:0[1-9]|1[0-2])
+        | (?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])
+    )(?:19|20)[0-9]{2}$""",
+    re.VERBOSE,
+)
+
 DEFAULT_MASK_VISIBLE = 6
 
 
@@ -127,6 +142,34 @@ def looks_like_plaintext_secret(token: str) -> bool:
     return True
 
 
+def is_pin_shaped(value: int) -> bool:
+    """Return ``True`` when *value* has four to ten decimal digits."""
+    return PIN_MIN_DIGITS <= len(str(value)) <= PIN_MAX_DIGITS
+
+
+def is_well_known_pin(value: int) -> bool:
+    """Return ``True`` for a PIN or date shape that a person would choose.
+
+    The shapes are repeated digits (``1111``, ``111111``), counting runs up or
+    down including the ``1234567890`` wrap (``123456``, ``654321``), a repeated
+    block (``19871987``, ``123123``) and a day/month/year date (``20012002``).
+    These are signs of a chosen password; a plain integer count has none of them,
+    which is why digit length alone is not used as evidence.
+    """
+    digits = str(value)
+    if not (PIN_MIN_DIGITS <= len(digits) <= PIN_MAX_DIGITS):
+        return False
+    if len(set(digits)) == 1:
+        return True
+    steps = [(int(later) - int(earlier)) % 10 for earlier, later in zip(digits, digits[1:])]
+    if all(step == 1 for step in steps) or all(step == 9 for step in steps):
+        return True
+    for size in range(2, len(digits) // 2 + 1):
+        if len(digits) % size == 0 and digits == digits[:size] * (len(digits) // size):
+            return True
+    return _DATE_SHAPE_RE.match(digits) is not None
+
+
 def mask(token: str, visible: int = DEFAULT_MASK_VISIBLE) -> str:
     """Return a redacted rendering of *token*.
 
@@ -147,9 +190,13 @@ def count_non_hex(token: str) -> int:
 __all__ = [
     "DEFAULT_MASK_VISIBLE",
     "HASH_ALGORITHMS",
+    "PIN_MAX_DIGITS",
+    "PIN_MIN_DIGITS",
     "classify_hash",
     "count_non_hex",
     "is_hex",
+    "is_pin_shaped",
+    "is_well_known_pin",
     "looks_like_malformed_number",
     "looks_like_plaintext",
     "looks_like_plaintext_secret",

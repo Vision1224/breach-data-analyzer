@@ -37,12 +37,14 @@ are the same key. The count of normalised records appears as
 ## Frequency validation
 
 * ASCII digits only — no sign, no separators, no decimals, no exponent.
-* Leading zeros are parsed (`007` → `7`), but they are remembered: a column full
-  of them is the shape of a password list, so the file-level count-shape guard
-  described below refuses it.
+* Leading zeros are parsed (`007` → `7`) and remembered. Padding is a normal
+  export format and is not refused by itself; it only counts when the padded
+  value is a PIN or date shape, or when it repeats on many digests.
 * All-digit values are indistinguishable from counts line by line, so
-  `123456` is accepted as a frequency here and judged at file level by the
-  count-shape guard (see [README](../README.md#all-digit-passwords-read-as-counts)).
+  `123456` is accepted as a frequency here and judged at input level by the
+  count-shape guard, which uses PIN and date shapes and repeats across distinct
+  digests rather than digit length
+  (see [README](../README.md#all-digit-passwords-read-as-counts)).
 * `0` is rejected as `zero_count`: a digest that was never observed carries no
   information and would distort the distribution.
 * Values above `--max-count` are rejected as `count_too_large`.
@@ -56,11 +58,18 @@ are the same key. The count of normalised records appears as
 ## Count-shape guard
 
 A file with at least five accepted records is refused with exit code `3` when its
-frequency column looks like numeric passwords rather than a distribution: more
-than half of the counts have six to eight digits, more than 5 % carry leading
-zeros, or one such value covers more than half of the records. Real frequencies
-are heavy-tailed, so counts of 1, 2 or 100000 shared by many digests are fine. The
-message names the file and never echoes a value.
+frequency column looks like numeric passwords rather than a distribution:
+
+* more than 25 % of the counts are well-known PIN or date shapes of four to ten
+  digits (`1111`, `1234`, `654321`, `19871987`, `20012002`);
+* more than 40 % of the records repeat one of at least two four- to ten-digit
+  values, each on three or more *different* digests.
+
+Digit length is never evidence on its own, so a top-300 export with counts in the
+millions runs, and so does a zero-padded export (`000005`). Counts of 1, 2 or
+100000 shared by many digests are fine. The check runs per file and again over all
+inputs, so many small files are judged together; the message names the
+contributing files and never echoes a value.
 
 ## Encoding
 

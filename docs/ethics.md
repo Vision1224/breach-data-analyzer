@@ -74,20 +74,32 @@ would have to reject a value it cannot distinguish from a count. The guard
 therefore looks at the count column of the whole file, where a password list and a
 frequency distribution look different:
 
-* real frequencies are heavy-tailed, so most counts are small and a few are large;
-* a password list is mostly six- to eight-digit values (PINs, dates), or values
-  with leading zeros, or one PIN repeated on most lines.
+* real frequencies are heavy-tailed and mostly small, and a large count is a
+  value in its own right (a top-300 export legitimately runs into the millions);
+* a password list reuses a few chosen numbers, and those numbers have the shapes
+  people pick: repeated digits, counting runs, dates.
 
-A file with at least five accepted records is refused with exit code `3` when more
-than half of its counts have six to eight digits, when more than 5 % of them carry
-leading zeros, or when one such value covers more than half of the records. Files
-where many digests share counts of 1, 2 or 100000 are accepted, and so is the
-bundled generator's output.
+Digit length is therefore not used as evidence. A file with at least five accepted
+records is refused with exit code `3` when more than a quarter of its counts are
+well-known PIN or date shapes of four to ten digits (`1111`, `123456`, `654321`,
+`19871987`, `20012002`), or when more than 40 % of its records repeat one of at
+least two four- to ten-digit values, each on three or more different digests.
+Leading zeros alone are not evidence: zero-padded counts are a normal export
+format, and they only matter when the padded value is a PIN shape or repeats. The
+check runs per file and again over all inputs, naming the contributing files only,
+so a list split into many small files is still refused. Files where many digests
+share counts of 1, 2 or 100000 are accepted, and so is the bundled generator's
+output.
 
-Limit: this is a heuristic on shape. A synthetic dataset whose every count really
-is a six- to eight-digit number is refused too, and a numeric password list in a
-file of fewer than five records is accepted. The value itself is never stored,
-logged, spilled or echoed, so the worst case is a refusal, never a disclosure.
+Limit: this is a heuristic on shape, and a numeric password cannot be told apart
+from a count in general. A list of arbitrary numeric passwords where each value
+appears only once or twice is accepted, as is a PIN-shaped share under 25 %, a
+repeated-value share under 40 %, and a numeric password list in a file of fewer
+than five records. A synthetic export whose counts are rounded into a few buckets
+(`1000`, `5000`, `10000`) can be refused by mistake; `--no-fail-on-unsafe`
+overrides the refusal and records the signal in `warnings`. The value itself is
+never stored, logged, spilled or echoed, so the worst case is a refusal, never a
+disclosure.
 
 This is a safety net, not a classifier. It cannot prove that a file is harmless;
 it can only refuse input that is obviously not a digest list.

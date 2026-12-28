@@ -4,6 +4,40 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] - count-shape guard reworked after the third review
+
+The third review of the cracked-list guard found that the all-digit password check
+refused real-looking data and still missed PIN lists. The check now uses evidence
+a real frequency column does not show, never digit length.
+`tests/test_review_round3_regressions.py` covers each finding.
+
+### Fixed
+
+* **A top-300 export with large distinct counts was refused.** Counts falling
+  smoothly from 37,000,000 to 223,000, all distinct, tripped the old "most counts
+  have six to eight digits" rule. Digit length is no longer a signal at all, so
+  the export runs.
+* **Zero-padded counts were refused.** `000005` is a normal export format;
+  leading zeros now only matter when the padded value is itself a PIN or date
+  shape, or repeats on many digests.
+* **PIN shapes were only recognised at six to eight digits.** They are now
+  recognised from four to ten digits: repeated digits (`1111`), counting runs up
+  or down (`1234`, `654321`, `1234567890`), repeated blocks (`19871987`) and dates
+  (`20012002`).
+* **Many tiny PIN files slipped through the five-record minimum.** The check now
+  also runs over the combined input, and the refusal names the files that
+  contributed (name only), never a value.
+* **A 45-49 % share of repeated PIN-like values passed.** The repeated-value
+  threshold is 40 % of records, counting only repeats that appear on different
+  digests, so giving the same export twice is not a signal.
+
+### Changed
+
+* A run with `--no-fail-on-unsafe` that trips the count-shape check now records
+  the signal in `warnings` instead of staying silent.
+* README states plainly that a numeric password and a count are the same bytes,
+  what the heuristic catches and what it can miss.
+
 ## [Unreleased] - guard hardening after review
 
 The first review of the cracked-list guard found seven ways around it and one

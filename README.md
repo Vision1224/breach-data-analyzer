@@ -233,27 +233,40 @@ counted as a plaintext candidate while keeping the `line_too_long` reason code.
 ### All-digit passwords read as counts
 
 `<digest>:123456` is a valid frequency line and a cracked password line at the
-same time: the value is a decimal integer, so nothing about a single line gives
-it away. The guard therefore judges the count column of a whole file. Real
-frequency data is heavy-tailed, so most counts are small; a numeric password list
-is not. A file is refused (exit `3`, named in the message, no value echoed) when
-at least five records were accepted and any of these holds:
+same time. The value is a decimal integer, so no single line gives it away, and
+the tool has no way to tell: **a numeric password and a count are the same bytes.**
+Any statement about them is a guess about shape, and the guard makes that guess
+only from evidence a real frequency column does not show — never from digit
+length, because a top-300 export legitimately holds counts in the millions.
 
-* more than 50 % of the counts have six to eight digits (the length of a PIN or a
-  date such as `20012002`);
-* more than 5 % of the counts carry leading zeros (`007123`), which no real
-  frequency column does;
-* the same six- to eight-digit value appears on more than 50 % of the records,
-  the shape of a reused PIN.
+A file is refused (exit `3`, named in the message, no value echoed) when at least
+five records were accepted and either of these holds:
 
-Heavy-tailed counts are untouched: a file where many digests share counts of 1, 2
-or 100000 is accepted, and so is the bundled generator's output.
+* more than 25 % of the counts are well-known PIN or date shapes of four to ten
+  digits: repeated digits (`1111`, `111111`), counting runs up or down (`1234`,
+  `654321`, `1234567890`), a repeated block (`19871987`) or a date (`20012002`);
+* more than 40 % of the records repeat one of at least two four- to ten-digit
+  values, each on three or more *different* digests — the shape of a PIN list that
+  reuses a few passwords. A repeat on the same digest (the same export given
+  twice) is not evidence.
 
-Limit: the shape of a count is all the guard can see, so a synthetic dataset whose
-every count genuinely is a six- to eight-digit number (a flat distribution over a
-handful of digests) is refused as well. Pass `--no-fail-on-unsafe` when that is
-deliberate. All-digit passwords in files smaller than the five-record minimum are
-also accepted.
+Leading zeros are not evidence on their own: zero-padded counts (`000005`) are a
+normal export format. They matter only when the padded value is itself a PIN shape
+or repeats. The check runs on each file and again on all inputs together, so a
+cracked dump split into many small files is still refused; the message names the
+files that contributed and nothing else.
+
+What it catches: reused PINs, PIN and date shapes, and cracked lists split across
+many small files. What it can miss: a list of arbitrary numeric passwords where
+each value appears only once or twice, a PIN-shaped share under 25 %, a
+repeated-value share under 40 %, files with fewer than five accepted records, and
+a single non-pattern value repeated on every line (indistinguishable from a flat
+export where every digest has the same count). What it can refuse by mistake: a
+synthetic export whose counts are rounded into a few buckets (`1000`, `5000`,
+`10000`) or otherwise repeat one of a handful of values on many digests.
+
+`--no-fail-on-unsafe` overrides the refusal. The run then analyses the counts as
+data and records the signal in `warnings`, so the decision stays visible.
 
 ## Architecture
 

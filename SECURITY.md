@@ -17,7 +17,7 @@ therefore about **data handling** rather than remote attack surface.
 | Refusal of plaintext input | Above `--max-plaintext-ratio`, measured over a file's non-blank lines, that file is refused with exit code `3`; the message names the file and no record content. |
 | No configuration stores plaintext | Non-hexadecimal tokens are rejected in strict and permissive modes alike; the `--allow-plaintext-aggregation` escape hatch of revision `29006cd` was removed after review, and `privacy.plaintext_tokens_aggregated` is pinned to `false`. |
 | No cracked-list bypass | A password in the frequency field (`<digest>:<password>`) or in an extra field is classified `plaintext_suspected` and counts toward the ratio; only the fixed reason detail is retained, never the value. `tests/test_cracked_list_guard.py` covers the colon, tab, space and comma layouts and greps every report and spill file for the placeholder passwords. |
-| No numeric-password bypass | An all-digit password (`<digest>:123456`) is a valid count line, so a file is refused when its count column looks like passwords: mostly six- to eight-digit values, leading zeros, or one PIN-like value on most records. Values are never echoed. `tests/test_review_round2_regressions.py` covers refusal, the accepted heavy-tailed cases and the generator's own output. |
+| No numeric-password bypass | An all-digit password (`<digest>:123456`) is a valid count line, so a file is refused when its count column looks like passwords: more than 25 % well-known PIN or date shapes of four to ten digits, or more than 40 % of records repeating one of at least two four- to ten-digit values on different digests. Digit length alone is never used, so large real counts and zero-padded counts run. Values are never echoed. `tests/test_review_round2_regressions.py` and `tests/test_review_round3_regressions.py` cover refusal, the accepted real-looking cases and the generator's own output. |
 | Private spill files | Run files are created `0600` inside a `0700` directory. Each run writes an `owner-<run>.json` marker with its process id, and a later run reclaims the files of markers whose process is gone, so a hard kill does not leave digests readable forever. |
 | Escaped report text | File names are escaped in JSON (`<`, `>`, `&` as JSON escapes), in Markdown (entity-escaped inside a code span whose fence outruns any backtick, with pipes escaped for the table) and in the text report (control characters written as `\xNN`). A file name cannot inject HTML or forge a table row. |
 | Bounded resource use | Line length, resident keys, statistics tables and top-K are all capped. |
@@ -32,10 +32,13 @@ therefore about **data handling** rather than remote attack surface.
   a very short hexadecimal fragment (`abc`, `ab`) and a broken number (`12a`,
   `1.5`, `0x10`, `+7`). Neither is ever stored or echoed, but neither counts
   toward `--max-plaintext-ratio`.
-* The count-shape guard judges shape only. A numeric password list in a file of
-  fewer than five records is accepted, and a synthetic dataset whose every count
-  genuinely is a six- to eight-digit number is refused. `--no-fail-on-unsafe`
-  overrides the refusal when the data is known to be synthetic.
+* The count-shape guard judges shape only, and a numeric password and a count are
+  the same bytes. A list of arbitrary numeric passwords where each value appears
+  only once or twice is accepted, as is a PIN-shaped share under 25 %, a
+  repeated-value share under 40 % and a list in a file of fewer than five records.
+  A synthetic export whose counts are rounded into a few buckets can be refused by
+  mistake. `--no-fail-on-unsafe` overrides the refusal and records the signal in
+  `warnings`; the counts are then analysed as data.
 * Spill run files are written in plain text to a temporary directory. They are
   created `0600` in a `0700` directory, contain digests and counts only, and are
   removed when the aggregator closes or, after a `SIGKILL`, by the next run that

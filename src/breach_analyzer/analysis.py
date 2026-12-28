@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 import time
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Set, Tuple
 
 from . import REPORT_SCHEMA_VERSION, __version__
 from .aggregator import DEFAULT_MAX_UNIQUE_IN_MEMORY, DEFAULT_MERGE_FAN_IN, BoundedAggregator
@@ -23,6 +23,7 @@ from .parsing import (
     MalformedReason,
     ParserConfig,
     ParseStats,
+    PinEvidence,
     RecordFormat,
     StreamingParser,
 )
@@ -38,14 +39,15 @@ from .stats import (
 DEFAULT_MAX_MALFORMED_RATIO = 0.5
 DEFAULT_MAX_PLAINTEXT_RATIO = 0.25
 
-#: Frequency-shape guard: an all-digit password list reads as counts, so the
-#: count column itself has to be judged. A frequency distribution is heavy-tailed
-#: (mostly small counts), while a numeric password list is mostly six- to
-#: eight-digit values, values with leading zeros, or one PIN repeated everywhere.
+#: Count-shape guard: an all-digit password list reads as counts, so the count
+#: column itself has to be judged. Only evidence a real frequency column does not
+#: show is used, never digit length: a well-known PIN or date shape, or several
+#: four- to ten-digit values repeated across many digests.
 MIN_RECORDS_FOR_COUNT_SHAPE = 5
-PIN_SHAPED_COUNT_SHARE = 0.5
-LEADING_ZERO_COUNT_SHARE = 0.05
-REPEATED_PIN_SHARE = 0.5
+PIN_PATTERN_SHARE = 0.25
+REPEATED_PIN_SHARE = 0.4
+PIN_REPEAT_MIN_HITS = 3
+PIN_REPEAT_MIN_VALUES = 2
 
 
 @dataclass
@@ -182,7 +184,7 @@ def analyze(options: AnalysisOptions) -> Dict[str, object]:
             )
 
         _enforce_privacy_guard(options, totals, None)
-        _enforce_count_shape_guard(options, totals, None)
+        _enforce_count_shape_guard(options, totals, None, files)
 
         stats = StatsAccumulator(
             top_k=options.top_k,
@@ -262,10 +264,23 @@ def _accumulate(totals: ParseStats, part: ParseStats) -> None:
     totals.uppercase_normalised += part.uppercase_normalised
     totals.counts_leading_zero += part.counts_leading_zero
     totals.counts_pin_shaped += part.counts_pin_shaped
-    for value, frequency in part.pin_value_frequencies.items():
-        totals.pin_value_frequencies[value] = (
-            totals.pin_value_frequencies.get(value, 0) + frequency
-        )
+    totals.counts_pin_pattern += part.counts_pin_pattern
+    for value, part_evidence in part.pin_value_frequencies.items():
+        merged = totals.pin_value_frequencies.get(value)
+        if merged is None:
+            # Copy: later merges must not mutate the per-file evidence.
+            totals.pin_value_frequencies[value] = PinEvidence(
+                occurrences=part_evidence.occurrences,
+                first_key=part_evidence.first_key,
+                other_keys=part_evidence.other_keys,
+            )
+        else:
+            merged.other_keys = (
+                merged.other_keys
+                or part_evidence.other_keys
+                or merged.first_key != part_evidence.first_key
+            )
+            merged.occurrences += part_evidence.occurrences
 
 
 def _ratio(part: int, whole: int) -> float:
@@ -308,53 +323,117 @@ def _enforce_privacy_guard(
     )
 
 
-def _repeated_pin_records(stats: ParseStats) -> int:
-    """Records whose frequency is a PIN-shaped value seen three times or more."""
-    return sum(
-        frequency for frequency in stats.pin_value_frequencies.values() if frequency >= 3
+def _repeated_pin_evidence(stats: ParseStats) -> Tuple[int, int]:
+    """Records on a repeated PIN-like value, and how many such values exist.
+
+    A password list uses several passwords, each on many digests. One repeated
+    value on every line is indistinguishable from a flat export where every
+    digest was observed the same number of times, so a single repeated value is
+    not evidence on its own; a well-known PIN shape still is.
+    """
+    repeated = stats.repeated_pin_values(PIN_REPEAT_MIN_HITS)
+    return (
+        sum(stats.pin_value_frequencies[value].occurrences for value in repeated),
+        len(repeated),
     )
 
 
+def _count_shape_signals(stats: ParseStats) -> Tuple[List[str], bool, bool]:
+    """Describe the PIN-like signals in *stats*, with the two flags behind them."""
+    if stats.records < MIN_RECORDS_FOR_COUNT_SHAPE:
+        return [], False, False
+    signals: List[str] = []
+    pattern_share = _ratio(stats.counts_pin_pattern, stats.records)
+    pattern_hit = pattern_share > PIN_PATTERN_SHARE
+    if pattern_hit:
+        signals.append(
+            f"{pattern_share:.1%} are well-known PIN or date shapes "
+            "(repeated digits, counting runs, dates)"
+        )
+    repeated, distinct = _repeated_pin_evidence(stats)
+    repeat_share = _ratio(repeated, stats.records)
+    repeat_hit = distinct >= PIN_REPEAT_MIN_VALUES and repeat_share > REPEATED_PIN_SHARE
+    if repeat_hit:
+        signals.append(
+            f"{repeat_share:.1%} repeat one of {distinct} four- to ten-digit values "
+            f"on {PIN_REPEAT_MIN_HITS} or more digests"
+        )
+    return signals, pattern_hit, repeat_hit
+
+
+def _count_shape_contributors(
+    files: List[FileReport],
+    repeated_values: Set[int],
+    *,
+    patterns: bool,
+    repeats: bool,
+) -> List[str]:
+    """Input files that carry the PIN-like evidence behind a combined refusal.
+
+    A file contributes when it holds a record behind a signal that fired, so a
+    clean file in the same run is never blamed for another file's passwords.
+    """
+    names: List[str] = []
+    for item in files:
+        pattern_hit = patterns and item.stats.counts_pin_pattern > 0
+        repeat_hit = repeats and any(
+            value in repeated_values for value in item.stats.pin_value_frequencies
+        )
+        if pattern_hit or repeat_hit:
+            names.append(item.path)
+    return names
+
+
 def _enforce_count_shape_guard(
-    options: AnalysisOptions, stats: ParseStats, path: Optional[str]
+    options: AnalysisOptions,
+    stats: ParseStats,
+    path: Optional[str],
+    files: Optional[List[FileReport]] = None,
 ) -> None:
     """Refuse input whose frequency column looks like numeric passwords.
 
     An all-digit password (``123456``) is a valid decimal integer, so the parser
     cannot reject it line by line: it is indistinguishable from a count until the
-    whole file is in view. Real frequencies are heavy-tailed, so a majority of
-    six- to eight-digit values, any meaningful share of values with leading
-    zeros, or one PIN-like value repeated across most records is the shape of a
-    cracked list, not of a frequency distribution. Like the plaintext guard it
-    runs per input file, names only the file, and never echoes a value.
+    whole input is in view. What separates the two is not digit length but the
+    evidence a real frequency column never shows:
 
-    Limit: a synthetic dataset whose every count really is a six- to eight-digit
-    number (a flat distribution over a handful of hashes) is refused too; use
-    ``--no-fail-on-unsafe`` when that is intentional.
+    * a well-known PIN or date shape (``1111``, ``123456``, ``20012002``) on more
+      than a quarter of the records;
+    * several four- to ten-digit values repeated on three or more digests each,
+      covering more than 40 % of the records.
+
+    Leading zeros are not evidence by themselves: zero-padded counts are a normal
+    export format. They only matter when the padded value is a PIN shape or
+    repeats. Like the plaintext guard the check runs per input file, names only
+    files (never a value), and is repeated over the combined totals so that a
+    cracked dump split into many small files is still refused.
     """
     if not options.fail_on_unsafe:
         return
-    records = stats.records
-    if records < MIN_RECORDS_FOR_COUNT_SHAPE:
+    signals, pattern_hit, repeat_hit = _count_shape_signals(stats)
+    if not signals:
         return
-    pin_share = _ratio(stats.counts_pin_shaped, records)
-    zero_share = _ratio(stats.counts_leading_zero, records)
-    repeat_share = _ratio(_repeated_pin_records(stats), records)
-    if (
-        pin_share <= PIN_SHAPED_COUNT_SHARE
-        and zero_share <= LEADING_ZERO_COUNT_SHARE
-        and repeat_share <= REPEATED_PIN_SHARE
-    ):
-        return
+
     subject = "this input" if path is None else path
     scope = "records" if path is not None else "records across all inputs"
+    message = (
+        f"refusing to analyse {subject}: of {stats.records} {scope}, "
+        + " and ".join(signals)
+        + ". "
+        "That is the shape of a cracked list of numeric passwords read as counts, "
+        "not of a hash-frequency distribution. "
+    )
+    if path is None and files:
+        repeated_values = set(stats.repeated_pin_values(PIN_REPEAT_MIN_HITS))
+        names = _count_shape_contributors(
+            files, repeated_values, patterns=pattern_hit, repeats=repeat_hit
+        )
+        listed = ", ".join(names[:10])
+        remainder = len(names) - 10
+        more = f" and {remainder} more" if remainder > 0 else ""
+        message += f"Contributing input files: {listed}{more}. "
     raise UnsafeInputError(
-        f"refusing to analyse {subject}: of {records} {scope}, "
-        f"{pin_share:.1%} have six- to eight-digit frequencies, "
-        f"{zero_share:.1%} have leading zeros and {repeat_share:.1%} repeat a "
-        "PIN-like value. That is the shape of a cracked list of numeric passwords "
-        "read as counts, not of a hash-frequency distribution. "
-        "This toolkit is for synthetic hash-frequency datasets only."
+        message + "This toolkit is for synthetic hash-frequency datasets only."
     )
 
 
@@ -392,6 +471,14 @@ def _warnings(
             f"{totals.plaintext_candidates} plaintext-like or unverifiable line(s) were "
             "rejected by the privacy guard and never stored"
         )
+    if not options.fail_on_unsafe:
+        signals, _, _ = _count_shape_signals(totals)
+        if signals:
+            messages.append(
+                "count column looks like numeric passwords ("
+                + " and ".join(signals)
+                + "); the run continued because --no-fail-on-unsafe was given"
+            )
     if totals.uppercase_normalised:
         messages.append(
             f"{totals.uppercase_normalised} uppercase digest(s) were lower-cased before aggregation"

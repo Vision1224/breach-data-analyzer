@@ -21,7 +21,14 @@ from enum import Enum
 from typing import BinaryIO, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from .errors import InputError
-from .privacy import classify_hash, count_non_hex, is_hex, looks_like_plaintext_secret
+from .privacy import (
+    classify_hash,
+    count_non_hex,
+    is_hex,
+    is_pin_shaped,
+    is_well_known_pin,
+    looks_like_plaintext_secret,
+)
 
 DEFAULT_MAX_LINE_BYTES = 4096
 DEFAULT_MAX_COUNT = 2**63 - 1
@@ -30,11 +37,6 @@ DEFAULT_MAX_COUNT = 2**63 - 1
 #: not whitespace, so an unstripped BOM makes the first clean line look like a
 #: non-hexadecimal token and inflates the plaintext ratio.
 UTF8_BOM = "\ufeff"
-
-#: Digit counts of a PIN-shaped value: long enough to be a chosen password,
-#: short enough to be a PIN. Real frequencies are mostly smaller than this.
-PIN_MIN_DIGITS = 6
-PIN_MAX_DIGITS = 8
 
 #: How many distinct PIN-shaped values are tracked per stream. A password list
 #: repeats values; a set larger than this is not a list of repeats.
@@ -96,6 +98,20 @@ class ParseIssue:
 
 
 @dataclass
+class PinEvidence:
+    """How often one PIN-like frequency was seen, and on how many digests.
+
+    ``other_keys`` records that a *different* digest carried the same value, which
+    is what makes a repeat a password-like signal rather than a duplicated input
+    (analysing the same export twice repeats the values on the same digests).
+    """
+
+    occurrences: int = 0
+    first_key: str = ""
+    other_keys: bool = False
+
+
+@dataclass
 class ParseStats:
     """Aggregate counters for one input stream."""
 
@@ -114,7 +130,16 @@ class ParseStats:
     # were read as counts. Internal: these never reach the report.
     counts_leading_zero: int = 0
     counts_pin_shaped: int = 0
-    pin_value_frequencies: Dict[int, int] = field(default_factory=dict)
+    counts_pin_pattern: int = 0
+    pin_value_frequencies: Dict[int, PinEvidence] = field(default_factory=dict)
+
+    def repeated_pin_values(self, minimum_hits: int) -> List[int]:
+        """PIN-like values seen at least *minimum_hits* times on distinct digests."""
+        return [
+            value
+            for value, evidence in self.pin_value_frequencies.items()
+            if evidence.occurrences >= minimum_hits and evidence.other_keys
+        ]
 
     @property
     def malformed_total(self) -> int:
@@ -328,7 +353,7 @@ class StreamingParser:
             count = 1
         else:
             count_field = fields[1].strip() if len(fields) > 1 else ""
-            parsed_count = self._parse_count(count_field)
+            parsed_count = self._parse_count(count_field, normalised)
             if parsed_count is None:
                 return None
             count = parsed_count
@@ -338,7 +363,7 @@ class StreamingParser:
         self.stats.algorithms[classify_hash(normalised) or "unknown"] += 1
         return ParsedRecord(key=normalised, count=count)
 
-    def _parse_count(self, field: str) -> Optional[int]:
+    def _parse_count(self, field: str, key: str) -> Optional[int]:
         if not field:
             self._reject(MalformedReason.MISSING_COUNT, "no frequency field")
             return None
@@ -359,25 +384,34 @@ class StreamingParser:
                 MalformedReason.COUNT_TOO_LARGE, f"frequency exceeds {self.config.max_count}"
             )
             return None
-        self._record_count_shape(field, value)
+        self._record_count_shape(key, field, value)
         return value
 
-    def _record_count_shape(self, field: str, value: int) -> None:
+    def _record_count_shape(self, key: str, field: str, value: int) -> None:
         """Note whether an accepted frequency looks like a number a person chose.
 
         A cracked list of numeric passwords writes the password where the count
-        belongs, so the count column becomes six- to eight-digit values and
-        values with leading zeros. Only shapes are recorded, never the digits.
+        belongs. Length alone proves nothing (a real export has large counts), so
+        only password-shaped evidence is recorded: a well-known PIN or date
+        shape, how often each four- to ten-digit value repeats, and whether the
+        field was zero-padded. Only shapes are recorded, never the digits.
         """
         if len(field) > 1 and field[0] == "0":
             self.stats.counts_leading_zero += 1
-        if PIN_MIN_DIGITS <= len(str(value)) <= PIN_MAX_DIGITS:
-            self.stats.counts_pin_shaped += 1
-            seen = self.stats.pin_value_frequencies
-            if value in seen:
-                seen[value] += 1
-            elif len(seen) < PIN_TRACKER_CAPACITY:
-                seen[value] = 1
+        if not is_pin_shaped(value):
+            return
+        self.stats.counts_pin_shaped += 1
+        if is_well_known_pin(value):
+            self.stats.counts_pin_pattern += 1
+        seen = self.stats.pin_value_frequencies
+        evidence = seen.get(value)
+        if evidence is None:
+            if len(seen) < PIN_TRACKER_CAPACITY:
+                seen[value] = PinEvidence(occurrences=1, first_key=key)
+            return
+        evidence.occurrences += 1
+        if key != evidence.first_key:
+            evidence.other_keys = True
 
     def _validate_key(self, field: str) -> Optional[str]:
         if not field:

@@ -453,15 +453,18 @@ def test_pin_shaped_counts_are_refused(tmp_path: Path, capsys) -> None:
         assert pin not in captured.out
 
 
-def test_leading_zero_counts_are_refused(tmp_path: Path, capsys) -> None:
+def test_zero_padded_counts_are_accepted(tmp_path: Path, capsys) -> None:
+    # Zero padding is a normal export format and is not evidence by itself; the
+    # third review found that refusing it rejected real data. Leading zeros now
+    # only count when the padded value is itself a PIN shape or repeats
+    # (tests/test_review_round3_regressions.py covers that case).
     dataset = _write(
         tmp_path / "zeros.txt",
         [f"{_digest(index)}:00{index % 10}00" for index in range(60)],
     )
     code = cli.main(["analyze", str(dataset), "--quiet"])
     captured = capsys.readouterr()
-    assert code == cli.EXIT_UNSAFE, captured.out
-    assert dataset.name in captured.err
+    assert code == cli.EXIT_OK, captured.err
 
 
 def test_repeated_pin_values_are_refused(tmp_path: Path, capsys) -> None:
