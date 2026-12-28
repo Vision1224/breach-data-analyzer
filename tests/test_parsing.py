@@ -204,6 +204,17 @@ def test_gzip_input_is_transparently_decompressed(fixtures_dir: Path) -> None:
     assert len(records) == 40
 
 
+def test_truncated_gzip_input_raises_input_error(tmp_path: Path) -> None:
+    import gzip
+
+    payload = gzip.compress(f"{SHA1_A}:5\n".encode())
+    path = tmp_path / "truncated.txt.gz"
+    path.write_bytes(payload[:-8])
+    parser = StreamingParser()
+    with pytest.raises(InputError):
+        list(parser.parse_path(str(path)))
+
+
 def test_digest_matches_manual_sha256(tmp_path: Path) -> None:
     import hashlib
 

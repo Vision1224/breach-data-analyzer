@@ -101,6 +101,18 @@ def test_analyze_missing_file_exits_one(run_cli, tmp_path: Path) -> None:
     assert "input not found" in result.stderr
 
 
+def test_analyze_truncated_gzip_reports_input_error(run_cli, tmp_path: Path) -> None:
+    import gzip
+
+    payload = gzip.compress(("a" * 40 + ":5\n").encode())
+    path = tmp_path / "truncated.txt.gz"
+    path.write_bytes(payload[:-8])
+    result = run_cli("analyze", str(path), "--quiet")
+    assert result.returncode == EXIT_ERROR
+    assert "error:" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
 def test_analyze_rejects_invalid_option_values(run_cli, fixtures_dir: Path) -> None:
     result = run_cli(
         "analyze", str(fixtures_dir / "small.txt"), "--max-memory-keys", "0", "--quiet"

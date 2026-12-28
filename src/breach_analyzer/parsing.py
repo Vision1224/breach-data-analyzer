@@ -15,6 +15,7 @@ import gzip
 import hashlib
 import io
 import os
+import zlib
 from collections import Counter
 from dataclasses import dataclass, field
 from enum import Enum
@@ -234,6 +235,13 @@ class StreamingParser:
             try:
                 for record in self.parse_stream(stream):
                     yield record
+            except (EOFError, OSError, zlib.error) as exc:
+                if not path.endswith(".gz"):
+                    raise
+                raise InputError(
+                    f"could not read gzip input {path}: "
+                    "the compressed stream is incomplete or corrupt"
+                ) from exc
             finally:
                 if stream is not raw:
                     stream.close()
