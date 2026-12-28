@@ -80,7 +80,7 @@
 | Control | State |
 | --- | --- |
 | Validation mode | strict-hashes |
-| Plaintext candidates rejected | 1 |
+| Plaintext candidates rejected | 2 |
 | Digests masked | yes |
 | External lookups | 0 |
 | Network access | none (fully offline) |
@@ -93,4 +93,4 @@
 
 ### Warnings
 
-- 1 plaintext-like token(s) were rejected by the privacy guard and never stored
+- 2 plaintext-like or unverifiable line(s) were rejected by the privacy guard and never stored

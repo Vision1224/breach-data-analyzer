@@ -128,7 +128,7 @@ def test_valid_frequency_list_is_unaffected() -> None:
     assert parser.stats.malformed_total == 0
 
 
-@pytest.mark.parametrize("token", ["12a", "1.5", "-3", "+7", "0x10", "12_000", "1e5", "٣"])
+@pytest.mark.parametrize("token", ["12a", "1.5", "-3", "+7", "0x10", "12_000", "1e5", "3e9"])
 def test_malformed_number_helper(token: str) -> None:
     assert looks_like_malformed_number(token) is True
 
@@ -138,13 +138,25 @@ def test_malformed_number_helper_rejects_non_numbers(token: str) -> None:
     assert looks_like_malformed_number(token) is False
 
 
-@pytest.mark.parametrize("token", ["Summer2024!", "hunter2-toy", "correct horse", "$ecret!", "N/A"])
+@pytest.mark.parametrize(
+    "token",
+    [
+        "Summer2024!",
+        "hunter2-toy",
+        "correct horse",
+        "$ecret!",
+        "N/A",
+        "deadbeef",
+        "cafe",
+        "1qaz2wsx",
+    ],
+)
 def test_secret_helper_accepts_password_shapes(token: str) -> None:
     assert looks_like_plaintext_secret(token) is True
 
 
-@pytest.mark.parametrize("token", ["", "abc", "deadbeef", "12a", "1.5", "+7", "0x10"])
-def test_secret_helper_rejects_hex_and_broken_numbers(token: str) -> None:
+@pytest.mark.parametrize("token", ["", "ab", "abc", "12a", "1.5", "+7", "0x10", "123456"])
+def test_secret_helper_rejects_short_hex_broken_numbers_and_digits(token: str) -> None:
     assert looks_like_plaintext_secret(token) is False
 
 

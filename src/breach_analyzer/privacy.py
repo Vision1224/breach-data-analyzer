@@ -28,6 +28,25 @@ _HEX_RE = re.compile(r"^[0-9a-fA-F]+$")
 #: Characters that a password-shaped token commonly contains but a digest never does.
 _NON_HEX_HINT_RE = re.compile(r"[^0-9a-fA-F]")
 
+#: Shortest all-hexadecimal token that is treated as a password. Shorter hex
+#: fragments ("abc", "dead") are plausible digest truncations or typos, not
+#: passwords, and keep their existing reason codes.
+MIN_SECRET_LEN = 4
+
+#: Grammar of a token that is an attempt at writing a frequency, however broken:
+#: ``12a``, ``1.5``, ``3e9``, ``1e+5``, ``0x1F``, ``0b101``, ``12_000``, ``+7``.
+#: A digit-led token that does *not* match is a password (``1qaz2wsx``,
+#: ``2fast4u``), which is what a cracked list puts in the frequency field.
+_MALFORMED_NUMBER_RE = re.compile(
+    r"""^[+-]?(?:
+          0[xX][0-9a-fA-F]+
+        | 0[bB][01]+
+        | 0[oO][0-7]+
+        | [0-9][0-9_,]*(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?
+    )[a-zA-Z]?$""",
+    re.VERBOSE,
+)
+
 DEFAULT_MASK_VISIBLE = 6
 
 
@@ -69,34 +88,43 @@ def looks_like_plaintext(token: str) -> bool:
 
 
 def looks_like_malformed_number(token: str) -> bool:
-    """Return ``True`` for a digit-led token that is a broken number.
+    """Return ``True`` for a token that is an attempt at writing a frequency.
 
-    ``12a``, ``1.5``, ``3e`` and ``+7`` are attempts at writing a frequency, not
-    passwords, so they keep the ``non_integer_count`` reason code instead of
-    being reported as plaintext.
+    ``12a``, ``1.5``, ``3e9``, ``0x1F`` and ``+7`` are broken numbers, not
+    passwords, so they keep the ``non_integer_count`` or ``negative_count``
+    reason code instead of being reported as plaintext. The grammar is
+    deliberately narrow: a digit-led token that does not fit it
+    (``1qaz2wsx``, ``2fast4u``) is a password.
     """
     if not token:
         return False
-    if token[0].isdigit():
-        return True
-    return token[0] in "+-" and len(token) > 1 and token[1].isdigit()
+    return _MALFORMED_NUMBER_RE.match(token) is not None
 
 
 def looks_like_plaintext_secret(token: str) -> bool:
     """Decide whether a field is a secret rather than a digest or a number.
 
     A cracked-password list writes ``<digest>:<password>``, putting the password
-    exactly where the frequency belongs. Such a field is secret-shaped when it
-    is neither hexadecimal (digest-shaped material is governed by the key rules)
-    nor a broken number (see :func:`looks_like_malformed_number`).
+    exactly where the frequency belongs. A field is secret-shaped when it is not
+    an all-digit value (an integer frequency, or an all-digit password: the
+    owner's call, currently accepted as a count), not a broken number (see
+    :func:`looks_like_malformed_number`) and not a short hexadecimal fragment.
+    Hexadecimal tokens of four or more characters are passwords (``cafe``,
+    ``deadbeef``), because a digest-shaped value never belongs in that column.
 
     The test is deliberately generous: a false positive only refuses input that
     could never have been a valid frequency list, while a false negative would
     let plaintext through the guard.
     """
-    if not token or is_hex(token):
+    if not token:
         return False
-    return not looks_like_malformed_number(token)
+    if token.isascii() and token.isdigit():
+        return False
+    if looks_like_malformed_number(token):
+        return False
+    if is_hex(token) and len(token) < MIN_SECRET_LEN:
+        return False
+    return True
 
 
 def mask(token: str, visible: int = DEFAULT_MASK_VISIBLE) -> str:

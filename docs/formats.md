@@ -37,7 +37,12 @@ are the same key. The count of normalised records appears as
 ## Frequency validation
 
 * ASCII digits only — no sign, no separators, no decimals, no exponent.
-* Leading zeros are accepted (`007` → `7`).
+* Leading zeros are parsed (`007` → `7`), but they are remembered: a column full
+  of them is the shape of a password list, so the file-level count-shape guard
+  described below refuses it.
+* All-digit values are indistinguishable from counts line by line, so
+  `123456` is accepted as a frequency here and judged at file level by the
+  count-shape guard (see [README](../README.md#all-digit-passwords-read-as-counts)).
 * `0` is rejected as `zero_count`: a digest that was never observed carries no
   information and would distort the distribution.
 * Values above `--max-count` are rejected as `count_too_large`.
@@ -47,6 +52,22 @@ are the same key. The count of normalised records appears as
   so the line is `plaintext_suspected` and counts toward
   `--max-plaintext-ratio`. An all-hexadecimal field is digest-shaped material
   and is reported as `non_integer_count`.
+
+## Count-shape guard
+
+A file with at least five accepted records is refused with exit code `3` when its
+frequency column looks like numeric passwords rather than a distribution: more
+than half of the counts have six to eight digits, more than 5 % carry leading
+zeros, or one such value covers more than half of the records. Real frequencies
+are heavy-tailed, so counts of 1, 2 or 100000 shared by many digests are fine. The
+message names the file and never echoes a value.
+
+## Encoding
+
+Files are decoded as UTF-8. A leading byte-order mark (`EF BB BF`) is stripped, so
+a file saved by an editor that writes one is not misread as a plaintext token.
+Invalid UTF-8 is rejected per record as `invalid_encoding`, and a NUL byte as
+`binary_content`.
 
 ## Malformed reason codes
 
@@ -62,7 +83,7 @@ are the same key. The count of normalised records appears as
 | `invalid_hash_length` | Hex token whose length is not a known digest size. | `0123456789abcdef0123:5` |
 | `invalid_hash_charset` | Empty key field or otherwise unusable token. | `:5` |
 | `plaintext_suspected` | Non-hexadecimal token, or a password in the frequency or an extra field: refused by the privacy guard. | `NotARealPassword!1:5`, `5baa61…:Summer2024!` |
-| `line_too_long` | Record exceeded `--max-line-bytes`. | 5 000 `x` characters |
+| `line_too_long` | Record exceeded `--max-line-bytes`; also counted as a plaintext candidate because it cannot be inspected. | 5 000 `x` characters |
 | `invalid_encoding` | Record is not valid UTF-8. | raw `0xff 0xfe` |
 | `binary_content` | Record contains a NUL byte. | raw `0x00 0x01` |
 | `unsupported_format` | Internal guard; not reachable through the CLI. | – |

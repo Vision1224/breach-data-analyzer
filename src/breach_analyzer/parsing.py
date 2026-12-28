@@ -26,6 +26,20 @@ from .privacy import classify_hash, count_non_hex, is_hex, looks_like_plaintext_
 DEFAULT_MAX_LINE_BYTES = 4096
 DEFAULT_MAX_COUNT = 2**63 - 1
 
+#: Byte-order mark that some editors write at the start of a UTF-8 file. It is
+#: not whitespace, so an unstripped BOM makes the first clean line look like a
+#: non-hexadecimal token and inflates the plaintext ratio.
+UTF8_BOM = "\ufeff"
+
+#: Digit counts of a PIN-shaped value: long enough to be a chosen password,
+#: short enough to be a PIN. Real frequencies are mostly smaller than this.
+PIN_MIN_DIGITS = 6
+PIN_MAX_DIGITS = 8
+
+#: How many distinct PIN-shaped values are tracked per stream. A password list
+#: repeats values; a set larger than this is not a list of repeats.
+PIN_TRACKER_CAPACITY = 4096
+
 #: Shortest hex key accepted when strict digest validation is disabled. Eight hex
 #: characters is the shortest plausible truncated digest; shorter hex tokens are
 #: rejected so that hex-shaped words ("beef", "dead") cannot become keys.
@@ -96,6 +110,11 @@ class ParseStats:
     max_line_bytes: int = 0
     plaintext_candidates: int = 0
     uppercase_normalised: int = 0
+    # Shape of the accepted frequencies, used to spot all-digit passwords that
+    # were read as counts. Internal: these never reach the report.
+    counts_leading_zero: int = 0
+    counts_pin_shaped: int = 0
+    pin_value_frequencies: Dict[int, int] = field(default_factory=dict)
 
     @property
     def malformed_total(self) -> int:
@@ -205,10 +224,7 @@ class StreamingParser:
             self.stats.lines_read += 1
             if len(raw_line) > self.config.max_line_bytes:
                 self._drain(stream)
-                self._reject(
-                    MalformedReason.LINE_TOO_LONG,
-                    f"record exceeded {self.config.max_line_bytes} bytes",
-                )
+                self._reject_unverifiable_line()
                 continue
             self.stats.max_line_bytes = max(self.stats.max_line_bytes, len(raw_line))
             if b"\x00" in raw_line:
@@ -248,7 +264,7 @@ class StreamingParser:
                 break
             sampled_raw.append(raw)
             try:
-                text = raw.decode("utf-8").strip()
+                text = _strip_bom(raw.decode("utf-8")).strip()
             except UnicodeDecodeError:
                 continue
             if text:
@@ -260,7 +276,7 @@ class StreamingParser:
         return detect_format(sample)
 
     def _parse_line(self, line: str) -> Optional[ParsedRecord]:
-        text = line.strip()
+        text = _strip_bom(line).strip()
         if not text:
             self.stats.blank_lines += 1
             if self.config.skip_blank_lines:
@@ -293,7 +309,9 @@ class StreamingParser:
             return None
 
         if len(fields) > 2:
-            if any(looks_like_plaintext_secret(field.strip()) for field in fields):
+            # The key is validated on its own; only the extra columns can hide a
+            # password here, otherwise every digest-shaped key would match.
+            if any(looks_like_plaintext_secret(field.strip()) for field in fields[1:]):
                 self._reject_plaintext("extra field looks like a plaintext secret")
             else:
                 self._reject(
@@ -324,12 +342,11 @@ class StreamingParser:
         if not field:
             self._reject(MalformedReason.MISSING_COUNT, "no frequency field")
             return None
-        if field.startswith("-"):
-            self._reject(MalformedReason.NEGATIVE_COUNT, "frequency must be >= 0")
-            return None
         if not _is_int(field):
             if looks_like_plaintext_secret(field):
                 self._reject_plaintext("non-numeric frequency field looks like a plaintext secret")
+            elif field.startswith("-"):
+                self._reject(MalformedReason.NEGATIVE_COUNT, "frequency must be >= 0")
             else:
                 self._reject(MalformedReason.NON_INTEGER_COUNT, "frequency is not an integer")
             return None
@@ -342,7 +359,25 @@ class StreamingParser:
                 MalformedReason.COUNT_TOO_LARGE, f"frequency exceeds {self.config.max_count}"
             )
             return None
+        self._record_count_shape(field, value)
         return value
+
+    def _record_count_shape(self, field: str, value: int) -> None:
+        """Note whether an accepted frequency looks like a number a person chose.
+
+        A cracked list of numeric passwords writes the password where the count
+        belongs, so the count column becomes six- to eight-digit values and
+        values with leading zeros. Only shapes are recorded, never the digits.
+        """
+        if len(field) > 1 and field[0] == "0":
+            self.stats.counts_leading_zero += 1
+        if PIN_MIN_DIGITS <= len(str(value)) <= PIN_MAX_DIGITS:
+            self.stats.counts_pin_shaped += 1
+            seen = self.stats.pin_value_frequencies
+            if value in seen:
+                seen[value] += 1
+            elif len(seen) < PIN_TRACKER_CAPACITY:
+                seen[value] = 1
 
     def _validate_key(self, field: str) -> Optional[str]:
         if not field:
@@ -387,10 +422,29 @@ class StreamingParser:
         self.stats.plaintext_candidates += 1
         self._reject(MalformedReason.PLAINTEXT_SUSPECTED, detail)
 
+    def _reject_unverifiable_line(self) -> None:
+        """Reject an over-long record and count it as a plaintext candidate.
+
+        A line past ``max_line_bytes`` is drained without buffering, so its shape
+        can never be checked. A cracked list with a long password looks exactly
+        like that, so the line counts toward the plaintext ratio; the reason code
+        stays ``line_too_long`` because that is what was observed.
+        """
+        self.stats.plaintext_candidates += 1
+        self._reject(
+            MalformedReason.LINE_TOO_LONG,
+            f"record exceeded {self.config.max_line_bytes} bytes",
+        )
+
     def _reject(self, reason: MalformedReason, detail: str) -> None:
         self.stats.malformed[reason.value] += 1
         if len(self.issues) < self.config.collect_issues_limit:
             self.issues.append(ParseIssue(self.stats.lines_read, reason, detail))
+
+
+def _strip_bom(text: str) -> str:
+    """Drop a single leading byte-order mark, leaving any other content alone."""
+    return text[1:] if text.startswith(UTF8_BOM) else text
 
 
 def _is_int(value: str) -> bool:

@@ -38,6 +38,15 @@ from .stats import (
 DEFAULT_MAX_MALFORMED_RATIO = 0.5
 DEFAULT_MAX_PLAINTEXT_RATIO = 0.25
 
+#: Frequency-shape guard: an all-digit password list reads as counts, so the
+#: count column itself has to be judged. A frequency distribution is heavy-tailed
+#: (mostly small counts), while a numeric password list is mostly six- to
+#: eight-digit values, values with leading zeros, or one PIN repeated everywhere.
+MIN_RECORDS_FOR_COUNT_SHAPE = 5
+PIN_SHAPED_COUNT_SHARE = 0.5
+LEADING_ZERO_COUNT_SHARE = 0.05
+REPEATED_PIN_SHARE = 0.5
+
 
 @dataclass
 class AnalysisOptions:
@@ -158,6 +167,8 @@ def analyze(options: AnalysisOptions) -> Dict[str, object]:
             for record in parser.parse_path(path):
                 aggregator.add(record.key, record.count)
             _accumulate(totals, parser.stats)
+            _enforce_privacy_guard(options, parser.stats, path)
+            _enforce_count_shape_guard(options, parser.stats, path)
             formats_seen.append(parser.detected_format.value)
             files.append(
                 FileReport(
@@ -170,7 +181,8 @@ def analyze(options: AnalysisOptions) -> Dict[str, object]:
                 )
             )
 
-        _enforce_privacy_guard(options, totals)
+        _enforce_privacy_guard(options, totals, None)
+        _enforce_count_shape_guard(options, totals, None)
 
         stats = StatsAccumulator(
             top_k=options.top_k,
@@ -248,22 +260,102 @@ def _accumulate(totals: ParseStats, part: ParseStats) -> None:
     totals.max_line_bytes = max(totals.max_line_bytes, part.max_line_bytes)
     totals.plaintext_candidates += part.plaintext_candidates
     totals.uppercase_normalised += part.uppercase_normalised
+    totals.counts_leading_zero += part.counts_leading_zero
+    totals.counts_pin_shaped += part.counts_pin_shaped
+    for value, frequency in part.pin_value_frequencies.items():
+        totals.pin_value_frequencies[value] = (
+            totals.pin_value_frequencies.get(value, 0) + frequency
+        )
 
 
 def _ratio(part: int, whole: int) -> float:
     return (part / whole) if whole else 0.0
 
 
-def _enforce_privacy_guard(options: AnalysisOptions, totals: ParseStats) -> None:
-    ratio = _ratio(totals.plaintext_candidates, totals.lines_read)
-    if options.fail_on_unsafe and ratio > options.max_plaintext_ratio:
-        raise UnsafeInputError(
-            "refusing to analyse: "
-            f"{totals.plaintext_candidates} of {totals.lines_read} lines "
-            f"({ratio:.1%}) look like plaintext secrets rather than hashes, "
-            f"above the {options.max_plaintext_ratio:.1%} safety threshold. "
-            "This toolkit is for synthetic hash-frequency datasets only."
-        )
+def _analysed_lines(stats: ParseStats) -> int:
+    """Lines that carry a record, which is what the plaintext ratio divides by.
+
+    Blank lines are padding, not evidence: counting them let a small cracked file
+    be diluted below the threshold by appending empty lines.
+    """
+    return max(stats.lines_read - stats.blank_lines, 0)
+
+
+def _enforce_privacy_guard(
+    options: AnalysisOptions, stats: ParseStats, path: Optional[str]
+) -> None:
+    """Refuse input whose plaintext share exceeds the threshold.
+
+    The check runs per input file so that one clean file cannot hide a cracked
+    one, and the refusal names the offending file (never its content). A final
+    call with ``path=None`` checks the combined ratio, so splitting a cracked
+    dump across several files does not evade the guard either.
+    """
+    if not options.fail_on_unsafe:
+        return
+    analysed = _analysed_lines(stats)
+    ratio = _ratio(stats.plaintext_candidates, analysed)
+    if ratio <= options.max_plaintext_ratio:
+        return
+    subject = "this input" if path is None else path
+    scope = "non-blank lines" if path is not None else "non-blank lines across all inputs"
+    raise UnsafeInputError(
+        f"refusing to analyse {subject}: "
+        f"{stats.plaintext_candidates} of {analysed} {scope} "
+        f"({ratio:.1%}) look like plaintext secrets rather than hashes, "
+        f"above the {options.max_plaintext_ratio:.1%} safety threshold. "
+        "This toolkit is for synthetic hash-frequency datasets only."
+    )
+
+
+def _repeated_pin_records(stats: ParseStats) -> int:
+    """Records whose frequency is a PIN-shaped value seen three times or more."""
+    return sum(
+        frequency for frequency in stats.pin_value_frequencies.values() if frequency >= 3
+    )
+
+
+def _enforce_count_shape_guard(
+    options: AnalysisOptions, stats: ParseStats, path: Optional[str]
+) -> None:
+    """Refuse input whose frequency column looks like numeric passwords.
+
+    An all-digit password (``123456``) is a valid decimal integer, so the parser
+    cannot reject it line by line: it is indistinguishable from a count until the
+    whole file is in view. Real frequencies are heavy-tailed, so a majority of
+    six- to eight-digit values, any meaningful share of values with leading
+    zeros, or one PIN-like value repeated across most records is the shape of a
+    cracked list, not of a frequency distribution. Like the plaintext guard it
+    runs per input file, names only the file, and never echoes a value.
+
+    Limit: a synthetic dataset whose every count really is a six- to eight-digit
+    number (a flat distribution over a handful of hashes) is refused too; use
+    ``--no-fail-on-unsafe`` when that is intentional.
+    """
+    if not options.fail_on_unsafe:
+        return
+    records = stats.records
+    if records < MIN_RECORDS_FOR_COUNT_SHAPE:
+        return
+    pin_share = _ratio(stats.counts_pin_shaped, records)
+    zero_share = _ratio(stats.counts_leading_zero, records)
+    repeat_share = _ratio(_repeated_pin_records(stats), records)
+    if (
+        pin_share <= PIN_SHAPED_COUNT_SHARE
+        and zero_share <= LEADING_ZERO_COUNT_SHARE
+        and repeat_share <= REPEATED_PIN_SHARE
+    ):
+        return
+    subject = "this input" if path is None else path
+    scope = "records" if path is not None else "records across all inputs"
+    raise UnsafeInputError(
+        f"refusing to analyse {subject}: of {records} {scope}, "
+        f"{pin_share:.1%} have six- to eight-digit frequencies, "
+        f"{zero_share:.1%} have leading zeros and {repeat_share:.1%} repeat a "
+        "PIN-like value. That is the shape of a cracked list of numeric passwords "
+        "read as counts, not of a hash-frequency distribution. "
+        "This toolkit is for synthetic hash-frequency datasets only."
+    )
 
 
 def _top_hashes(
@@ -297,8 +389,8 @@ def _warnings(
         messages.append("no valid records were parsed; every line was rejected")
     if totals.plaintext_candidates:
         messages.append(
-            f"{totals.plaintext_candidates} plaintext-like token(s) were rejected by the "
-            "privacy guard and never stored"
+            f"{totals.plaintext_candidates} plaintext-like or unverifiable line(s) were "
+            "rejected by the privacy guard and never stored"
         )
     if totals.uppercase_normalised:
         messages.append(

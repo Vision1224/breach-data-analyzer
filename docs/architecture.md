@@ -45,7 +45,7 @@
 | `privacy.py` | ~90 | Digest classification, masking, plaintext heuristic. | – |
 | `memory.py` | ~70 | Peak/current RSS helpers, byte formatting. | – |
 | `parsing.py` | ~430 | Streaming parser, format detection, malformed codes. | `errors`, `privacy` |
-| `aggregator.py` | ~260 | Bounded aggregation, spill runs, merge. | `errors` |
+| `aggregator.py` | ~400 | Bounded aggregation, spill runs, merge, private spill files, stale-run reclamation. | `errors` |
 | `stats.py` | ~330 | Quantiles, Gini, entropy, HHI, histogram, top-K. | – |
 | `generator.py` | ~260 | Seeded synthetic dataset generator. | `errors`, `parsing` |
 | `reporting.py` | ~430 | Report assembly and three renderers. | `memory` |

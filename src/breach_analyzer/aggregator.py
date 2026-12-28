@@ -17,11 +17,15 @@ at a time, so the merge phase is bounded too.
 from __future__ import annotations
 
 import heapq
+import json
 import os
+import re
 import shutil
 import tempfile
+import time
+import uuid
 from dataclasses import dataclass
-from typing import Dict, Iterable, Iterator, List, Optional, Tuple
+from typing import IO, Dict, Iterable, Iterator, List, Optional, Tuple
 
 from .errors import ConfigurationError
 
@@ -30,6 +34,13 @@ DEFAULT_MERGE_FAN_IN = 32
 RUN_PREFIX = "run-"
 MERGE_PREFIX = "merge-"
 RUN_SUFFIX = ".tsv"
+OWNER_PREFIX = "owner-"
+OWNER_SUFFIX = ".json"
+
+#: Run files written before per-run tokens existed (``run-000001.tsv``). They
+#: carry no owner marker, so they are only reclaimed once they are clearly old.
+LEGACY_RUN_RE = re.compile(r"^(?:run-\d{6}|merge-\d{3}-\d{5})\.tsv$")
+LEGACY_STALE_SECONDS = 3600.0
 
 CountPair = Tuple[str, int]
 CountTriple = Tuple[str, int, int]
@@ -86,14 +97,26 @@ class BoundedAggregator:
         self.max_unique_in_memory = max_unique_in_memory
         self.merge_fan_in = merge_fan_in
         self._owns_temp_dir = temp_dir is None
-        self.temp_dir = temp_dir or tempfile.mkdtemp(prefix="bda-runs-")
-        os.makedirs(self.temp_dir, exist_ok=True)
+        self.temp_dir = _prepare_temp_dir(temp_dir)
+        self._run_token = f"{os.getpid()}-{uuid.uuid4().hex[:8]}"
+        self._marker_path = os.path.join(
+            self.temp_dir, f"{OWNER_PREFIX}{self._run_token}{OWNER_SUFFIX}"
+        )
+        self._created: List[str] = []
         self.stats = AggregationStats()
         self._buffer: Dict[str, List[int]] = {}
         self._total_adds = 0
         self._runs: List[str] = []
         self._finished = False
         self._closed = False
+        self._reclaim_stale_runs()
+        try:
+            _write_private_file(
+                self._marker_path,
+                json.dumps({"pid": os.getpid(), "token": self._run_token}),
+            )
+        except OSError:  # read-only directory: spills would fail loudly anyway
+            self._marker_path = ""
 
     # ------------------------------------------------------------------ ingest
     def add(self, key: str, count: int) -> None:
@@ -153,20 +176,27 @@ class BoundedAggregator:
         if not self._buffer:
             return
         self.stats.spills += 1
-        path = os.path.join(
-            self.temp_dir, f"{RUN_PREFIX}{self.stats.spills:06d}{RUN_SUFFIX}"
-        )
+        path = self._run_path(RUN_PREFIX, f"{self.stats.spills:06d}")
         triples = (
             (key, value[0], value[1]) for key, value in sorted(self._buffer.items())
         )
+        # Track the path before writing: a partial run file from a failed write
+        # must still be removed by close().
+        self._created.append(path)
         written = self._write_run(path, triples)
         self.stats.bytes_spilled += written
         self._runs.append(path)
         self._buffer.clear()
 
+    def _run_path(self, prefix: str, label: str) -> str:
+        """Build a run-file name that is unique to this aggregator instance."""
+        return os.path.join(
+            self.temp_dir, f"{prefix}{self._run_token}-{label}{RUN_SUFFIX}"
+        )
+
     def _write_run(self, path: str, triples: Iterable[CountTriple]) -> int:
         written = 0
-        with open(path, "wb") as handle:
+        with _open_private(path) as handle:
             for key, total, records in triples:
                 line = f"{key}\t{total}\t{records}\n".encode("ascii")
                 handle.write(line)
@@ -184,10 +214,10 @@ class BoundedAggregator:
                 if len(group) == 1:
                     merged.append(group[0])
                     continue
-                path = os.path.join(
-                    self.temp_dir,
-                    f"{MERGE_PREFIX}{self.stats.merge_rounds:03d}-{len(merged):05d}{RUN_SUFFIX}",
+                path = self._run_path(
+                    MERGE_PREFIX, f"{self.stats.merge_rounds:03d}-{len(merged):05d}"
                 )
+                self._created.append(path)
                 self._write_run(path, self._merged(group))
                 merged.append(path)
             self.stats.merge_rounds += 1
@@ -231,16 +261,48 @@ class BoundedAggregator:
         if self._owns_temp_dir:
             shutil.rmtree(self.temp_dir, ignore_errors=True)
             return
+        # Only this run's own files: another run may be spilling into the same
+        # directory, and deleting its runs used to make it crash.
+        for path in list(self._created) + [self._marker_path]:
+            _remove(path)
+        self._created.clear()
+
+    # ------------------------------------------------------------------ cleanup
+    def _reclaim_stale_runs(self) -> None:
+        """Remove spill files left behind by runs whose process is gone.
+
+        A crashed or killed run cannot clean up after itself. Each run writes an
+        owner marker naming its process, so a marker whose process is dead proves
+        the files are orphans; a live run's files are never touched. Files from
+        versions that predate the markers are only reclaimed once they are
+        ``LEGACY_STALE_SECONDS`` old, because they carry no proof of ownership.
+        """
         try:
-            names = os.listdir(self.temp_dir)
+            names = sorted(os.listdir(self.temp_dir))
         except OSError:
             return
+        now = time.time()
         for name in names:
-            if name.startswith(RUN_PREFIX) or name.startswith(MERGE_PREFIX):
+            path = os.path.join(self.temp_dir, name)
+            if name.startswith(OWNER_PREFIX) and name.endswith(OWNER_SUFFIX):
+                token = name[len(OWNER_PREFIX) : -len(OWNER_SUFFIX)]
+                if token == self._run_token or _owner_is_alive(path):
+                    continue
+                self._remove_token_files(token)
+                _remove(path)
+            elif LEGACY_RUN_RE.match(name):
                 try:
-                    os.remove(os.path.join(self.temp_dir, name))
-                except OSError:  # pragma: no cover - best-effort cleanup
-                    pass
+                    age = now - os.stat(path).st_mtime
+                except OSError:
+                    continue
+                if age >= LEGACY_STALE_SECONDS:
+                    _remove(path)
+
+    def _remove_token_files(self, token: str) -> None:
+        for prefix in (RUN_PREFIX, MERGE_PREFIX):
+            for name in sorted(os.listdir(self.temp_dir)):
+                if name.startswith(f"{prefix}{token}-") and name.endswith(RUN_SUFFIX):
+                    _remove(os.path.join(self.temp_dir, name))
 
     def _require_open(self) -> None:
         if self._closed:
@@ -259,6 +321,71 @@ class BoundedAggregator:
             self.close()
         except Exception:
             pass
+
+
+def _prepare_temp_dir(temp_dir: Optional[str]) -> str:
+    """Return a spill directory that only the owner can read."""
+    if temp_dir is None:
+        return tempfile.mkdtemp(prefix="bda-runs-")  # created 0700
+    missing: List[str] = []
+    probe = os.path.abspath(temp_dir)
+    while not os.path.isdir(probe):
+        missing.append(probe)
+        parent = os.path.dirname(probe)
+        if parent == probe:  # pragma: no cover - filesystem root
+            break
+        probe = parent
+    for directory in reversed(missing):
+        try:
+            os.mkdir(directory)
+        except FileExistsError:  # pragma: no cover - created concurrently
+            continue
+        os.chmod(directory, 0o700)
+    return temp_dir
+
+
+def _open_private(path: str) -> IO[bytes]:
+    """Create *path* exclusively with mode 0600 and return a binary handle."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+    except (AttributeError, OSError):  # pragma: no cover - non-POSIX platforms
+        pass
+    return os.fdopen(fd, "wb")
+
+
+def _write_private_file(path: str, text: str) -> None:
+    with _open_private(path) as handle:
+        handle.write(text.encode("utf-8"))
+
+
+def _owner_is_alive(marker: str) -> bool:
+    """Report whether the process that wrote *marker* still exists."""
+    try:
+        with open(marker, "r", encoding="utf-8") as handle:
+            payload = json.load(handle)
+    except (OSError, ValueError):
+        return False
+    pid = payload.get("pid") if isinstance(payload, dict) else None
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    if os.name != "posix":
+        # No signal-0 probe outside POSIX; assume alive so nothing is deleted.
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:  # exists but owned by another user
+        return True
+    return True
+
+
+def _remove(path: str) -> None:
+    try:
+        os.remove(path)
+    except OSError:  # best-effort cleanup: the file may already be gone
+        pass
 
 
 def _read_run(path: str) -> Iterator[CountTriple]:

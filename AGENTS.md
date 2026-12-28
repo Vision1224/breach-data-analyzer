@@ -21,6 +21,13 @@ Hard scope limits (do not violate, do not weaken the tests that enforce them):
   list (`<digest>:<password>`) must stay `plaintext_suspected` and count
   toward `--max-plaintext-ratio`; `tests/test_cracked_list_guard.py` enforces
   it for the colon, tab, space and comma layouts.
+* The plaintext ratio divides by non-blank lines and is applied per input file,
+  so padding with blank lines or prefixing a clean file cannot hide a cracked one.
+  A numeric password list (`<digest>:123456`) is caught at file level by the
+  count-shape guard; `tests/test_review_round2_regressions.py` pins both.
+* Spill run files are private (`0600` in a `0700` directory), carry a per-run
+  token, and are reclaimed by the next run when their owner marker is dead. Never
+  widen those permissions or reuse fixed run-file names.
 
 ## Layout
 
@@ -28,7 +35,7 @@ Hard scope limits (do not violate, do not weaken the tests that enforce them):
 src/breach_analyzer/   package (privacy, parsing, aggregator, stats, reporting,
                        schema, generator, memory, analysis, cli)
 src/breach_analyzer/schemas/report.schema.json   report contract
-tests/                 312 pytest tests (unit → CLI in-process → CLI subprocess →
+tests/                 365 pytest tests (unit → CLI in-process → CLI subprocess →
                        integration), 97 % combined coverage
 fixtures/              committed synthetic fixtures (regenerable)
 docs/                  usage, formats, memory model, report schema, architecture,

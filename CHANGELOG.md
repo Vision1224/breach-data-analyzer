@@ -4,6 +4,55 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] - guard hardening after review
+
+The first review of the cracked-list guard found seven ways around it and one
+older safety issue, and the second review added an eighth: all-digit passwords
+read as counts. Each finding is fixed below with a regression test in
+`tests/test_review_round2_regressions.py`.
+
+### Fixed
+
+* **Blank lines diluted the plaintext ratio.** The ratio now divides by non-blank
+  lines, so 20 cracked lines padded with 200 blank lines is 100 %, not 9 %.
+* **The ratio was computed over all inputs together.** It is now applied to each
+  input file on its own and the refusal names the file (name only, never a
+  record). The combined ratio is still checked, so splitting a cracked dump
+  across files does not evade the guard either.
+* **Several plaintext shapes were not counted.** A frequency field that starts
+  with `-` (`-secret`), starts with a digit without being a broken number
+  (`1qaz2wsx`, `2fast4u`) or is hexadecimal (`cafe`, `deadbeef`) is now
+  `plaintext_suspected`. Broken numbers (`12a`, `1.5`, `0x1F`, `+7`, `12_000`),
+  signed values (`-3`), short hex fragments (`abc`) and all-digit values keep
+  their existing codes. Lines past `--max-line-bytes` cannot be inspected and are
+  now counted as plaintext candidates (reason code stays `line_too_long`).
+* **Two runs sharing `--temp-dir` collided.** Run files carry a per-run token
+  (`run-<pid>-<nonce>-000001.tsv`) and `close()` removes only the files the run
+  created, so a second run no longer truncates or deletes the first run's spills.
+* **A UTF-8 BOM made the first clean line look like plaintext.** A leading BOM is
+  stripped before format detection and parsing.
+* **Spill files were world-readable and never reclaimed.** Run files are created
+  `0600` inside a `0700` directory; each run writes an `owner-<run>.json` marker
+  naming its process, and a later run removes the files of markers whose process
+  is gone. Files from versions without markers are reclaimed after an hour.
+* **A backtick in an input file name injected HTML into the Markdown report.**
+  File names are escaped in every format: entities and an outrunning code-span
+  fence in Markdown, `\u003c`-style escapes in JSON, control characters as `\xNN`
+  in the text report.
+* **All-digit passwords were read as counts.** A file with at least five accepted
+  records is refused (exit `3`, by file name) when more than half of its counts
+  have six to eight digits, more than 5 % carry leading zeros, or one such value
+  covers more than half of the records. Heavy-tailed counts — many digests
+  sharing 1, 2 or 100000 — and the bundled generator's output are accepted.
+
+### Changed
+
+* Refusal messages state the denominator ("non-blank lines") and the file name.
+* The report warning now says "plaintext-like or unverifiable line(s)" because an
+  over-long line is counted even though it is not a token.
+* `docs/examples/report-malformed.md` regenerated: the over-long fixture line now
+  counts as a plaintext candidate.
+
 ## [Unreleased] - cracked-list privacy guard
 
 A cracked-password list writes `<digest>:<password>`, putting the password

@@ -50,7 +50,7 @@ Reference artifacts: [`docs/examples/`](examples).
 | `hash_algorithms` | object | `algorithm → number of records`. |
 | `bytes_read` | integer | Bytes consumed from the stream. |
 | `max_line_bytes` | integer | Longest accepted line, in bytes. |
-| `plaintext_candidates` | integer | Lines whose key, frequency or extra field looked like a plaintext secret and were rejected by the privacy guard. |
+| `plaintext_candidates` | integer | Lines rejected as plaintext-shaped (key, frequency or extra field) or unverifiable because they exceeded `--max-line-bytes`. |
 | `uppercase_normalised` | integer | Digests lower-cased before aggregation. |
 | `issues` | array | Up to `--issues-limit` entries: `line_number`, `reason`, `detail`. Never contains dataset content. |
 
@@ -114,7 +114,7 @@ With per-digest frequencies `x₁ … xₙ`, `N = Σxᵢ`:
 | Field | Type | Description |
 | --- | --- | --- |
 | `mode` | string | `strict-hashes`, or `permissive-hex` when `--no-strict-hashes` accepts hex keys of any supported length. Non-hexadecimal tokens are rejected in both modes. |
-| `plaintext_candidates_rejected` | integer | Lines discarded as plaintext-shaped (key, frequency or extra field). |
+| `plaintext_candidates_rejected` | integer | Lines discarded as plaintext-shaped (key, frequency or extra field) or unverifiable (too long). |
 | `plaintext_tokens_aggregated` | boolean | Always `false`: the parser never stores a non-hexadecimal token as a key in any mode. Retained in the schema so consumers can assert the invariant. |
 | `digests_masked` | boolean | `true` unless `--include-full-hashes`. |
 | `mask_visible_characters` | integer | Prefix length kept when masking. |

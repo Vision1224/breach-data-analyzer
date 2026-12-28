@@ -28,7 +28,7 @@ harm. Its boundaries are enforced in code, not only in prose:
 | No brute force | There is no wordlist, no digest resolver and no cracking helper anywhere in the package (asserted by a test). |
 | No external lookups | No networking module is imported by the package (asserted by a test); the privacy block of every report states `external_lookups_performed: 0`. |
 | No account identification | The toolkit only ever handles digests and integer counts. There is no identity, email or username field. |
-| No silent ingestion of real dumps | If more than `--max-plaintext-ratio` (default 25 %) of lines look like plaintext secrets, the run is **refused** with exit code `3`. Cracked lists (`<digest>:<password>`) and `email:password` combo lists both count toward that ratio. |
+| No silent ingestion of real dumps | If more than `--max-plaintext-ratio` (default 25 %) of a file's non-blank lines look like plaintext secrets, that file is **refused** with exit code `3` and named in the message. Cracked lists (`<digest>:<password>`), `email:password` combo lists and lists of all-digit passwords read as counts all count toward the refusal. |
 
 See [docs/ethics.md](docs/ethics.md) and [SECURITY.md](SECURITY.md).
 
@@ -188,7 +188,7 @@ Frequently used `analyze` options (full list in [docs/usage.md](docs/usage.md)):
 | `--strict-hashes` / `--no-strict-hashes` | on | strict: known digest lengths only. permissive: any hex key of 8+ characters. non-hex tokens are rejected either way |
 | `--include-full-hashes` | off | disable digest masking |
 | `--max-malformed-ratio F` | `0.5` | malformed share that flips the verdict to FAIL |
-| `--max-plaintext-ratio F` | `0.25` | plaintext share that triggers refusal |
+| `--max-plaintext-ratio F` | `0.25` | plaintext share of a file's non-blank lines that triggers refusal |
 | `--deterministic` | off | omit timestamps/durations/RSS for byte-stable output |
 
 Exit codes: `0` success, `1` configuration or input error, `2` malformed
@@ -227,7 +227,33 @@ applies to a password in an extra field (`<digest>:<password>:<extra>`) and to
 the tab, space and comma layouts. A field that is a broken number (`12a`, `1.5`,
 `0x10`) stays `non_integer_count`, a signed one (`-3`) stays `negative_count`,
 and an all-hexadecimal field is treated as digest-shaped material rather than a
-password.
+password. A line longer than `--max-line-bytes` cannot be inspected, so it is
+counted as a plaintext candidate while keeping the `line_too_long` reason code.
+
+### All-digit passwords read as counts
+
+`<digest>:123456` is a valid frequency line and a cracked password line at the
+same time: the value is a decimal integer, so nothing about a single line gives
+it away. The guard therefore judges the count column of a whole file. Real
+frequency data is heavy-tailed, so most counts are small; a numeric password list
+is not. A file is refused (exit `3`, named in the message, no value echoed) when
+at least five records were accepted and any of these holds:
+
+* more than 50 % of the counts have six to eight digits (the length of a PIN or a
+  date such as `20012002`);
+* more than 5 % of the counts carry leading zeros (`007123`), which no real
+  frequency column does;
+* the same six- to eight-digit value appears on more than 50 % of the records,
+  the shape of a reused PIN.
+
+Heavy-tailed counts are untouched: a file where many digests share counts of 1, 2
+or 100000 is accepted, and so is the bundled generator's output.
+
+Limit: the shape of a count is all the guard can see, so a synthetic dataset whose
+every count genuinely is a six- to eight-digit number (a flat distribution over a
+handful of digests) is refused as well. Pass `--no-fail-on-unsafe` when that is
+deliberate. All-digit passwords in files smaller than the five-record minimum are
+also accepted.
 
 ## Architecture
 

@@ -21,7 +21,7 @@ sketches** for statistics.
 add(key, count):
     buffer[key] = (total + count, records + 1)   # records = source records for key
     if len(buffer) >= max_memory_keys:
-        write sorted(buffer.items()) to run-000NNN.tsv   # key<TAB>total<TAB>records
+        write sorted(buffer.items()) to run-<run>-000NNN.tsv  # key<TAB>total<TAB>records
         buffer.clear()
 
 finish():
@@ -34,10 +34,19 @@ finish():
 
 * Resident memory: `O(max_memory_keys)` entries of `(key, total, records)`.
 * Disk: one sorted text run per spill, `O(distinct keys)` total, deleted when the
-  aggregator closes.
+  aggregator closes. Each run's files carry a per-run token
+  (`run-<pid>-<nonce>-000001.tsv`), so two processes can share `--temp-dir`
+  without overwriting each other's spills.
 * Merge: `heapq.merge` over one reader per run, so only `O(fan_in)` records are
   resident at any moment. When the number of runs exceeds `--merge-fan-in`,
   extra merge rounds reduce it before the final pass.
+
+Run files and the directory this tool creates are private: mode `0600` for
+files, `0700` for directories. Each run also writes an `owner-<run>.json` marker
+naming its process; on start-up a run deletes the spill files of markers whose
+process is gone, so a `SIGKILL`ed run cannot leave digests behind forever. Files
+from versions that predate the markers are only reclaimed once they are an hour
+old, because they carry no proof of ownership.
 
 Because merging only ever *sums* counts for equal keys, the result is exactly the
 same as the in-memory result. This equality is asserted in

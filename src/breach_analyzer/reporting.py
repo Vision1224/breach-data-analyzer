@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import platform
+import re
 from typing import Any, Dict, List, Optional, Sequence
 
 from .memory import format_bytes
@@ -17,6 +18,18 @@ from .memory import format_bytes
 TOOL_NAME = "breach-data-analyzer"
 RULE_WIDTH = 78
 LABEL_WIDTH = 28
+
+#: Characters that would be interpreted as HTML by a Markdown renderer.
+_MD_ENTITIES = (("&", "&amp;"), ("<", "&lt;"), (">", "&gt;"))
+
+#: Characters that let a JSON document break out of an HTML ``<script>`` block.
+_JSON_ESCAPES = (
+    ("<", "\\u003c"),
+    (">", "\\u003e"),
+    ("&", "\\u0026"),
+    ("\u2028", "\\u2028"),
+    ("\u2029", "\\u2029"),
+)
 
 
 def assemble_report(
@@ -75,8 +88,16 @@ def assemble_report(
 
 # --------------------------------------------------------------------- renderers
 def render_json(report: Dict[str, Any], indent: int = 2) -> str:
-    """Serialise the report as canonical JSON (sorted keys, trailing newline)."""
-    return json.dumps(report, indent=indent, sort_keys=True, ensure_ascii=False) + "\n"
+    """Serialise the report as canonical JSON (sorted keys, trailing newline).
+
+    ``<``, ``>`` and ``&`` are written as JSON escapes so a file name can never
+    close a ``<script>`` block when the report is embedded in HTML. The escapes
+    decode back to the original text, so the document still round-trips.
+    """
+    payload = json.dumps(report, indent=indent, sort_keys=True, ensure_ascii=False)
+    for raw, escaped in _JSON_ESCAPES:
+        payload = payload.replace(raw, escaped)
+    return payload + "\n"
 
 
 def _num(value: Any) -> str:
@@ -143,7 +164,7 @@ def render_text(report: Dict[str, Any]) -> str:
     lines.append(f"  {'path':<34}{'size':>10}  {'format':<11}{'records':>9}{'bad':>7}")
     for item in report["inputs"]:
         lines.append(
-            f"  {_clip(item['path'], 34):<34}"
+            f"  {_clip(_control_safe(item['path']), 34):<34}"
             f"{format_bytes(int(item.get('size_bytes', 0))):>10}  "
             f"{str(item.get('format_detected', '?')):<11}"
             f"{_num(item.get('records', 0)):>9}"
@@ -303,7 +324,7 @@ def render_markdown(report: Dict[str, Any]) -> str:
     out.append("| --- | ---: | --- | ---: | ---: | --- |")
     for item in report["inputs"]:
         out.append(
-            f"| `{item['path']}` | {format_bytes(int(item.get('size_bytes', 0)))} | "
+            f"| {_md_code(item['path'])} | {format_bytes(int(item.get('size_bytes', 0)))} | "
             f"{item.get('format_detected', '?')} | {_num(item.get('records'))} | "
             f"{_num(item.get('malformed_total'))} | `{str(item.get('sha256', ''))[:16]}…` |"
         )
@@ -434,6 +455,29 @@ def render(report: Dict[str, Any], fmt: str) -> str:
     except KeyError:
         raise ValueError(f"unknown report format: {fmt}") from None
     return renderer(report)
+
+
+def _control_safe(text: str) -> str:
+    """Render control characters as escapes so a name cannot forge output lines."""
+    return "".join(
+        char if char.isprintable() else f"\\x{ord(char):02x}" for char in text
+    )
+
+
+def _md_code(text: str) -> str:
+    """Render *text* as a Markdown code span that cannot escape its table cell.
+
+    The fence is longer than any backtick run in the value, pipes are escaped for
+    the table, and HTML-significant characters are written as entities so no
+    renderer can interpret a file name as markup.
+    """
+    value = _control_safe(text).replace("|", "\\|")
+    for raw, escaped in _MD_ENTITIES:
+        value = value.replace(raw, escaped)
+    runs = [len(run) for run in re.findall(r"`+", value)]
+    fence = "`" * (max(runs) + 1 if runs else 1)
+    pad = " " if value.startswith("`") or value.endswith("`") else ""
+    return f"{fence}{pad}{value}{pad}{fence}"
 
 
 def _clip(text: str, width: int) -> str:
