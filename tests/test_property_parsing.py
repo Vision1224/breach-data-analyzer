@@ -323,15 +323,19 @@ def _reference_aggregation(
     merge_writes = 0
     merge_rounds = 0
 
+    def run_bytes(run: Dict[str, Tuple[int, int]]) -> int:
+        return sum(
+            len(f"{key}\t{run[key][0]}\t{run[key][1]}\n".encode("ascii"))
+            for key in sorted(run)
+        )
+
     def spill() -> None:
         nonlocal spills, bytes_spilled
         if not buffer:
             return
         run = {key: (value[0], value[1]) for key, value in buffer.items()}
         runs.append(run)
-        for key in sorted(run):
-            total, records = run[key]
-            bytes_spilled += len(f"{key}\t{total}\t{records}\n".encode("ascii"))
+        bytes_spilled += run_bytes(run)
         buffer.clear()
         spills += 1
 
@@ -364,6 +368,7 @@ def _reference_aggregation(
                         else:
                             merged[key] = [total, records]
                 merged_run = {key: (value[0], value[1]) for key, value in merged.items()}
+                bytes_spilled += run_bytes(merged_run)
                 merge_writes += 1
                 merged_runs.append(merged_run)
             merge_rounds += 1
