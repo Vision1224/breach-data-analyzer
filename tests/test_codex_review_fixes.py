@@ -85,8 +85,10 @@ def test_sampling_memory_does_not_grow_with_junk_lines(unit: bytes) -> None:
     assert large_peak < small_peak * 2 + 256 * 1024, (small_peak, large_peak)
 
 
-def test_non_seekable_sampling_memory_is_also_bounded() -> None:
-    unit = b" " * 31 + b"\n"
+@pytest.mark.parametrize(
+    "unit", [b" " * 31 + b"\n", b"\xff" * 31 + b"\n"], ids=["whitespace", "invalid-utf8"]
+)
+def test_non_seekable_sampling_memory_is_also_bounded(unit: bytes) -> None:
     small = unit * (200 * 1024 // len(unit))
     large = unit * (2 * 1024 * 1024 // len(unit))
     small_peak = _peak_parse_stream(_NonSeekableStream(small))
@@ -99,6 +101,76 @@ def test_sampling_still_detects_the_format_after_leading_blanks() -> None:
     parser, records = _parse(payload)
     assert parser.detected_format is RecordFormat.WHITESPACE
     assert [record.count for record in records] == [3]
+
+
+FORMAT_SEPARATORS = {
+    "tab": ("\t", RecordFormat.WHITESPACE),
+    "space": (" ", RecordFormat.WHITESPACE),
+    "comma": (",", RecordFormat.CSV),
+    "colon": (":", RecordFormat.COLON),
+}
+JUNK_CASES = [
+    ("blank", 1001),
+    ("blank", 5000),
+    ("blank", 200 * 1024),
+    ("invalid", 1001),
+    ("invalid", 5000),
+    ("invalid", 100 * 1024),
+]
+SAMPLING_BUDGET_BOUNDARIES = [999, 1000, 1001, 128 * 1024 - 1, 128 * 1024, 128 * 1024 + 1]
+
+
+def _junk_payload(kind: str, units: int) -> bytes:
+    return (b"\n" if kind == "blank" else b"\xff\n") * units
+
+
+def _records_payload(separator: str) -> bytes:
+    return "".join(
+        f"{_digest(1000 + index)}{separator}{index + 1}\n" for index in range(30)
+    ).encode()
+
+
+def _assert_all_records(
+    parser: StreamingParser, records: list, expected_format: RecordFormat
+) -> None:
+    assert [record.count for record in records] == list(range(1, 31))
+    assert parser.stats.records == 30
+    assert parser.stats.observations == 465
+    assert parser.detected_format is expected_format
+
+
+@pytest.mark.parametrize("junk_kind,units", JUNK_CASES, ids=[f"{k}-{u}" for k, u in JUNK_CASES])
+@pytest.mark.parametrize("layout", FORMAT_SEPARATORS, ids=FORMAT_SEPARATORS.keys())
+def test_valid_records_after_a_large_junk_prefix(junk_kind: str, units: int, layout: str) -> None:
+    separator, expected_format = FORMAT_SEPARATORS[layout]
+    payload = _junk_payload(junk_kind, units) + _records_payload(separator)
+    parser, records = _parse(payload)
+    _assert_all_records(parser, records, expected_format)
+    if junk_kind == "blank":
+        assert parser.stats.blank_lines == units
+    else:
+        assert parser.stats.malformed[MalformedReason.INVALID_ENCODING.value] == units
+
+
+@pytest.mark.parametrize("junk_bytes", SAMPLING_BUDGET_BOUNDARIES)
+@pytest.mark.parametrize("layout", FORMAT_SEPARATORS, ids=FORMAT_SEPARATORS.keys())
+def test_valid_records_at_the_sampling_budget_boundary(junk_bytes: int, layout: str) -> None:
+    separator, expected_format = FORMAT_SEPARATORS[layout]
+    payload = b"\n" * junk_bytes + _records_payload(separator)
+    parser, records = _parse(payload)
+    _assert_all_records(parser, records, expected_format)
+    assert parser.stats.blank_lines == junk_bytes
+
+
+@pytest.mark.parametrize("layout", FORMAT_SEPARATORS, ids=FORMAT_SEPARATORS.keys())
+@pytest.mark.parametrize("units", [1001, 5000])
+def test_non_seekable_detection_after_a_large_junk_prefix(layout: str, units: int) -> None:
+    separator, expected_format = FORMAT_SEPARATORS[layout]
+    payload = _junk_payload("blank", units) + _records_payload(separator)
+    parser = StreamingParser(ParserConfig())
+    records = list(parser.parse_stream(_NonSeekableStream(payload)))
+    _assert_all_records(parser, records, expected_format)
+    assert parser.stats.blank_lines == units
 
 
 # --------------------------------------------------------------------------- #
@@ -127,9 +199,7 @@ def test_overlong_line_ending_with_newline_keeps_the_next_record() -> None:
 
 @pytest.mark.parametrize("junk_len", [MAX_LINE - 1, MAX_LINE, MAX_LINE + 1, MAX_LINE + 2])
 @pytest.mark.parametrize("ending", [b"\n", b"\r\n"], ids=["lf", "crlf"])
-def test_physical_line_boundary_never_drops_the_next_record(
-    junk_len: int, ending: bytes
-) -> None:
+def test_physical_line_boundary_never_drops_the_next_record(junk_len: int, ending: bytes) -> None:
     junk = b"z" * junk_len + ending
     payload = junk + f"{_digest(2)}:7\n".encode()
     parser, records = _parse(payload, max_line_bytes=MAX_LINE)
@@ -176,9 +246,7 @@ def test_plaintext_is_checked_in_every_field_position(separator: str, position: 
 
     assert [record.count for record in records] == [5]
     assert parser.stats.plaintext_candidates == 1
-    assert dict(parser.stats.malformed) == {
-        MalformedReason.PLAINTEXT_SUSPECTED.value: 1
-    }
+    assert dict(parser.stats.malformed) == {MalformedReason.PLAINTEXT_SUSPECTED.value: 1}
 
 
 def test_plaintext_key_and_extra_field_count_once_per_line() -> None:
@@ -186,9 +254,7 @@ def test_plaintext_key_and_extra_field_count_once_per_line() -> None:
     parser, records = _parse((line + "\n").encode())
     assert records == []
     assert parser.stats.plaintext_candidates == 1
-    assert dict(parser.stats.malformed) == {
-        MalformedReason.PLAINTEXT_SUSPECTED.value: 1
-    }
+    assert dict(parser.stats.malformed) == {MalformedReason.PLAINTEXT_SUSPECTED.value: 1}
 
 
 def test_too_many_fields_with_plaintext_key_is_refused_at_cli(tmp_path: Path, capsys) -> None:
@@ -237,9 +303,7 @@ def test_rejected_plaintext_key_never_reaches_artifacts(tmp_path: Path) -> None:
 
 
 def _requested_visible(visible: object, length: int) -> int:
-    return {"length-1": length - 1, "length": length, "length+1": length + 1}.get(
-        visible, 0
-    )
+    return {"length-1": length - 1, "length": length, "length+1": length + 1}.get(visible, 0)
 
 
 @pytest.mark.parametrize("length", [32, 40, 64], ids=["md5", "sha1", "sha256"])
@@ -305,9 +369,7 @@ HISTOGRAM_ORDERS = {
 }
 
 
-@pytest.mark.parametrize(
-    "order", list(HISTOGRAM_ORDERS.values()), ids=list(HISTOGRAM_ORDERS)
-)
+@pytest.mark.parametrize("order", list(HISTOGRAM_ORDERS.values()), ids=list(HISTOGRAM_ORDERS))
 def test_histogram_overflow_label_covers_every_value_it_holds(order: list[int]) -> None:
     histogram = LogHistogram(max_buckets=8)
     for value in order:
@@ -316,14 +378,12 @@ def test_histogram_overflow_label_covers_every_value_it_holds(order: list[int]) 
     assert sum(bucket["keys"] for bucket in buckets) == len(HISTOGRAM_VALUES)
     assert len(buckets) <= 8
     for value in HISTOGRAM_VALUES:
-        assert any(
-            bucket["lower"] <= value <= bucket["upper"] for bucket in buckets
-        ), f"value {value} is outside every label: {buckets}"
+        assert any(bucket["lower"] <= value <= bucket["upper"] for bucket in buckets), (
+            f"value {value} is outside every label: {buckets}"
+        )
 
 
-@pytest.mark.parametrize(
-    "order", list(HISTOGRAM_ORDERS.values()), ids=list(HISTOGRAM_ORDERS)
-)
+@pytest.mark.parametrize("order", list(HISTOGRAM_ORDERS.values()), ids=list(HISTOGRAM_ORDERS))
 def test_histogram_fallback_quantiles_stay_inside_the_true_bucket(order: list[int]) -> None:
     coarse = StatsAccumulator(max_distinct_counts=1, histogram_bins=8)
     exact = StatsAccumulator()
@@ -337,14 +397,12 @@ def test_histogram_fallback_quantiles_stay_inside_the_true_bucket(order: list[in
         true_value = exact.quantile(quantile)
         fallback = summary[key]
         containing = [
-            bucket
-            for bucket in buckets
-            if bucket["lower"] <= true_value <= bucket["upper"]
+            bucket for bucket in buckets if bucket["lower"] <= true_value <= bucket["upper"]
         ]
         assert containing, f"no label contains the true {key} {true_value}: {buckets}"
-        assert any(
-            bucket["lower"] <= fallback <= bucket["upper"] for bucket in containing
-        ), f"fallback {key} {fallback} is outside the true bucket {containing}"
+        assert any(bucket["lower"] <= fallback <= bucket["upper"] for bucket in containing), (
+            f"fallback {key} {fallback} is outside the true bucket {containing}"
+        )
         assert min(HISTOGRAM_VALUES) <= fallback <= max(HISTOGRAM_VALUES)
 
 
@@ -356,9 +414,7 @@ def test_histogram_label_is_never_narrower_than_a_value_in_it() -> None:
     for bucket in histogram.as_list():
         assert bucket["lower"] <= bucket["upper"]
     for value in values:
-        assert any(
-            bucket["lower"] <= value <= bucket["upper"] for bucket in histogram.as_list()
-        )
+        assert any(bucket["lower"] <= value <= bucket["upper"] for bucket in histogram.as_list())
 
 
 # --------------------------------------------------------------------------- #
