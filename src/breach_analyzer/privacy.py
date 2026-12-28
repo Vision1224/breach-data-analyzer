@@ -191,11 +191,14 @@ def mask(token: str, visible: int = DEFAULT_MASK_VISIBLE) -> str:
     """Return a redacted rendering of *token*.
 
     Only the leading ``visible`` characters are retained, followed by an
-    ellipsis. ``visible`` is clamped to ``[0, len(token)]`` so the function is
-    total.
+    ellipsis. For a digest, ``visible`` is capped at half its length so no
+    setting can render the complete digest by accident. Non-digest tokens keep
+    the historical clamp only, which makes the function total.
     """
     if visible < 0:
         raise ValueError("visible must be non-negative")
+    if classify_hash(token) is not None:
+        visible = min(visible, len(token) // 2)
     return token[:visible] + "\u2026"
 
 

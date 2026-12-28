@@ -58,12 +58,41 @@ class LogHistogram:
 
     buckets: Dict[int, int] = field(default_factory=dict)
     max_buckets: int = DEFAULT_HISTOGRAM_BINS
+    _bounds: Dict[int, Tuple[int, int]] = field(default_factory=dict, repr=False)
+    _actual: Dict[int, Tuple[int, int]] = field(default_factory=dict, repr=False)
+
+    def _record(self, index: int, value: int) -> None:
+        self.buckets[index] += 1
+        lower, upper = self._actual.get(index, (value, value))
+        self._actual[index] = (min(lower, value), max(upper, value))
 
     def add(self, value: int) -> None:
         index = self._index(value)
-        if len(self.buckets) >= self.max_buckets and index not in self.buckets:
-            index = self.max_buckets - 1
-        self.buckets[index] = self.buckets.get(index, 0) + 1
+        if index in self.buckets:
+            self._record(index, value)
+            return
+        if len(self.buckets) >= self.max_buckets:
+            containing = [
+                existing
+                for existing, (lower, upper) in self._bounds.items()
+                if lower <= value <= upper
+            ]
+            if containing:
+                # A widened bucket already claims this range; do not overlap it.
+                self._record(min(containing), value)
+                return
+            # The cap is reached: merge into the nearest bucket and widen its
+            # label so it still covers every value it holds.
+            target = min(
+                self.buckets, key=lambda existing: (abs(existing - index), existing)
+            )
+            lower, upper = self._bounds.get(target, self.bounds(target))
+            self._bounds[target] = (min(lower, value), max(upper, value))
+            self._record(target, value)
+            return
+        self.buckets[index] = 1
+        self._bounds[index] = self.bounds(index)
+        self._actual[index] = (value, value)
 
     @staticmethod
     def _index(value: int) -> int:
@@ -79,10 +108,16 @@ class LogHistogram:
         exponent = index - 1
         return 1 << exponent, (1 << (exponent + 1)) - 1
 
+    def _bucket_bounds(self, index: int) -> Tuple[int, int]:
+        return self._bounds.get(index, self.bounds(index))
+
+    def _held_bounds(self, index: int) -> Tuple[int, int]:
+        return self._actual.get(index, self._bucket_bounds(index))
+
     def as_list(self) -> List[Dict[str, object]]:
         out: List[Dict[str, object]] = []
         for index in sorted(self.buckets):
-            lower, upper = self.bounds(index)
+            lower, upper = self._bucket_bounds(index)
             out.append(
                 {
                     "lower": lower,
@@ -107,7 +142,7 @@ class LogHistogram:
         for index in sorted(self.buckets):
             keys = self.buckets[index]
             if cumulative + keys >= target and keys:
-                lower, upper = self.bounds(index)
+                lower, upper = self._held_bounds(index)
                 if lower == upper:
                     return float(lower)
                 position = (target - cumulative) / keys
@@ -188,7 +223,10 @@ class StatsAccumulator:
         mean = (self._sum / n) if n else 0.0
         variance = 0.0
         if n:
-            variance = max(self._sum_squares / n - mean * mean, 0.0)
+            # Integer numerator first: converting the moments to float first
+            # erases the variance of large, close counts.
+            numerator = n * self._sum_squares - self._sum * self._sum
+            variance = max(numerator, 0) / (n * n)
         stddev = math.sqrt(variance)
         summary: Dict[str, object] = {
             "unique_hashes": n,

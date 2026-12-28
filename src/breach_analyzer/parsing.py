@@ -49,6 +49,13 @@ PIN_TRACKER_CAPACITY = 4096
 #: rejected so that hex-shaped words ("beef", "dead") cannot become keys.
 MIN_PERMISSIVE_HEX_LEN = 8
 
+#: Format detection reads at most this many usable lines, but never more than the
+#: physical-line or byte budget below. The budget is fixed so a file with a long
+#: run of blank or invalid lines cannot make sampling memory grow with its size.
+FORMAT_SAMPLE_USABLE_LINES = 20
+FORMAT_SAMPLE_MAX_LINES = 1000
+FORMAT_SAMPLE_MAX_BYTES = 128 * 1024
+
 
 class RecordFormat(str, Enum):
     """Supported record layouts."""
@@ -250,7 +257,10 @@ class StreamingParser:
             self.digest.update(raw_line)
             self.stats.lines_read += 1
             if len(raw_line) > self.config.max_line_bytes:
-                self._drain(stream)
+                # readline() can return exactly max_line_bytes + 1 bytes ending
+                # in the newline. Draining then would swallow the next record.
+                if not raw_line.endswith(b"\n"):
+                    self._drain(stream)
                 self._reject_unverifiable_line()
                 continue
             self.stats.max_line_bytes = max(self.stats.max_line_bytes, len(raw_line))
@@ -285,11 +295,21 @@ class StreamingParser:
         position = stream.tell() if seekable else 0
         sample: List[str] = []
         sampled_raw: List[bytes] = []
-        while len(sample) < 20:
+        lines_scanned = 0
+        bytes_scanned = 0
+        while (
+            len(sample) < FORMAT_SAMPLE_USABLE_LINES
+            and lines_scanned < FORMAT_SAMPLE_MAX_LINES
+            and bytes_scanned < FORMAT_SAMPLE_MAX_BYTES
+        ):
             raw = stream.readline(self.config.max_line_bytes + 1)
             if not raw:
                 break
-            sampled_raw.append(raw)
+            lines_scanned += 1
+            bytes_scanned += len(raw)
+            if not seekable:
+                # Only a non-seekable stream has to replay the sampled prefix.
+                sampled_raw.append(raw)
             try:
                 text = _strip_bom(raw.decode("utf-8")).strip()
             except UnicodeDecodeError:
@@ -336,8 +356,11 @@ class StreamingParser:
             return None
 
         if len(fields) > 2:
-            # The key is validated on its own; only the extra columns can hide a
-            # password here, otherwise every digest-shaped key would match.
+            # Validate the key first: an invalid key is a plaintext candidate even
+            # when the extra columns are numeric. Returning early keeps the
+            # plaintext count at one per line.
+            if self._validate_key(fields[0].strip()) is None:
+                return None
             if any(looks_like_plaintext_secret(field.strip()) for field in fields[1:]):
                 self._reject_plaintext("extra field looks like a plaintext secret")
             else:

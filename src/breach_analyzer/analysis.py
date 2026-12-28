@@ -444,10 +444,15 @@ def _top_hashes(
 
     entries = stats.top_entries()
     out: List[Dict[str, object]] = []
+    visible = options.mask_visible
     for rank, (count, key) in enumerate(entries, start=1):
+        prefix_length = visible
+        if not options.include_full_hashes and prefix_length >= len(key):
+            # Covers permissive-mode hex keys that classify_hash() does not name.
+            prefix_length = len(key) // 2
         item: Dict[str, object] = {
             "rank": rank,
-            "hash_prefix": mask(key, options.mask_visible),
+            "hash_prefix": mask(key, prefix_length),
             "count": count,
             "share": round(count / observations, 6) if observations else 0.0,
         }
