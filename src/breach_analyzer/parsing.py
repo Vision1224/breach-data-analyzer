@@ -26,7 +26,9 @@ from .privacy import (
     count_non_hex,
     is_hex,
     is_pin_shaped,
+    is_pin_shaped_digits,
     is_well_known_pin,
+    is_well_known_pin_digits,
     looks_like_plaintext_secret,
 )
 
@@ -377,7 +379,12 @@ class StreamingParser:
             return None
         value = int(field, 10)
         if value == 0:
-            self._reject(MalformedReason.ZERO_COUNT, "frequency must be >= 1")
+            if is_pin_shaped_digits(field):
+                # "0000" is a four-digit PIN, not a padded zero: a zero count is
+                # written "0". Judging the field as written keeps the padding.
+                self._reject_plaintext("zero frequency written as a PIN shape")
+            else:
+                self._reject(MalformedReason.ZERO_COUNT, "frequency must be >= 1")
             return None
         if value > self.config.max_count:
             self._reject(
@@ -395,14 +402,19 @@ class StreamingParser:
         only password-shaped evidence is recorded: a well-known PIN or date
         shape, how often each four- to ten-digit value repeats, and whether the
         field was zero-padded. Only shapes are recorded, never the digits.
+
+        The PIN shape is judged on the field *as written* as well as on its value,
+        because padding is part of the password: ``0911`` is a four-digit PIN/date
+        while its value, 911, is a three-digit number. Repeats are tracked by
+        value, so a zero-padded ordinary count (``000120``) never becomes a PIN.
         """
         if len(field) > 1 and field[0] == "0":
             self.stats.counts_leading_zero += 1
+        if is_well_known_pin_digits(field) or is_well_known_pin(value):
+            self.stats.counts_pin_pattern += 1
         if not is_pin_shaped(value):
             return
         self.stats.counts_pin_shaped += 1
-        if is_well_known_pin(value):
-            self.stats.counts_pin_pattern += 1
         seen = self.stats.pin_value_frequencies
         evidence = seen.get(value)
         if evidence is None:

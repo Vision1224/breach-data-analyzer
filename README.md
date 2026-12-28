@@ -257,13 +257,27 @@ cracked dump split into many small files is still refused; the message names the
 files that contributed and nothing else.
 
 What it catches: reused PINs, PIN and date shapes, and cracked lists split across
-many small files. What it can miss: a list of arbitrary numeric passwords where
-each value appears only once or twice, a PIN-shaped share under 25 %, a
-repeated-value share under 40 %, files with fewer than five accepted records, and
-a single non-pattern value repeated on every line (indistinguishable from a flat
-export where every digest has the same count). What it can refuse by mistake: a
-synthetic export whose counts are rounded into a few buckets (`1000`, `5000`,
-`10000`) or otherwise repeat one of a handful of values on many digests.
+many small files. The count is judged **as written**, so padding cannot hide a
+PIN: `0911` is a four-digit date and `0000` is a four-digit PIN, while the
+ordinary padded counts `000005` and `000120` still run.
+
+What it can miss: a list of arbitrary numeric passwords where each value appears
+only once or twice, a PIN-shaped share under 25 %, a repeated-value share under
+40 %, files with fewer than five accepted records, and a single non-pattern value
+repeated on every line (indistinguishable from a flat export where every digest
+has the same count). Three gaps are worth stating plainly:
+
+* a 3-digit PIN (`911`) and an 11- to 12-digit one (`12345678901`) fall outside
+  the four-to-ten-digit window, so they are never PIN shapes;
+* a few tiny PIN files next to a very large clean file stay under both shares,
+  because the clean records dominate the combined totals;
+* a padded PIN whose written form and value both match no shape (`004821` is a
+  padded `4821`, `00911` a padded `911`) is only caught when it repeats —
+  zero-padded PINs that do show a shape (`0911`, `0000`, `001234`) are refused.
+
+What it can refuse by mistake: a synthetic export whose counts are rounded into a
+few buckets (`1000`, `5000`, `10000`) or otherwise repeat one of a handful of
+values on many digests.
 
 `--no-fail-on-unsafe` overrides the refusal. The run then analyses the counts as
 data and records the signal in `warnings`, so the decision stays visible.

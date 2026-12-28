@@ -85,7 +85,9 @@ well-known PIN or date shapes of four to ten digits (`1111`, `123456`, `654321`,
 `19871987`, `20012002`), or when more than 40 % of its records repeat one of at
 least two four- to ten-digit values, each on three or more different digests.
 Leading zeros alone are not evidence: zero-padded counts are a normal export
-format, and they only matter when the padded value is a PIN shape or repeats. The
+format, and they only matter when the padded value is a PIN shape or repeats.
+Shape is judged on the count as written, so padding cannot hide a PIN (`0911` is a
+date, `0000` is a PIN) while `000005` and `000120` still run. The
 check runs per file and again over all inputs, naming the contributing files only,
 so a list split into many small files is still refused. Files where many digests
 share counts of 1, 2 or 100000 are accepted, and so is the bundled generator's

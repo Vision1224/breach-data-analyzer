@@ -53,12 +53,16 @@ _MALFORMED_NUMBER_RE = re.compile(
 PIN_MIN_DIGITS = 4
 PIN_MAX_DIGITS = 10
 
-#: Day/month/year shapes people use as passwords: DDMMYYYY or MMDDYYYY.
+#: Date shapes people use as passwords: MMDD or DDMM, and the eight-digit forms
+#: with a year. The four-digit forms matter because ``0911`` is only a PIN when it
+#: is read as written; as an integer it is the three-digit 911.
 _DATE_SHAPE_RE = re.compile(
     r"""^(?:
-          (?:0[1-9]|[12][0-9]|3[01])(?:0[1-9]|1[0-2])
+          (?:0[1-9]|[12][0-9]|3[01])(?:0[1-9]|1[0-2])(?:19|20)[0-9]{2}
+        | (?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])(?:19|20)[0-9]{2}
         | (?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])
-    )(?:19|20)[0-9]{2}$""",
+        | (?:0[1-9]|[12][0-9]|3[01])(?:0[1-9]|1[0-2])
+    )$""",
     re.VERBOSE,
 )
 
@@ -147,17 +151,30 @@ def is_pin_shaped(value: int) -> bool:
     return PIN_MIN_DIGITS <= len(str(value)) <= PIN_MAX_DIGITS
 
 
+def is_pin_shaped_digits(digits: str) -> bool:
+    """Return ``True`` when a field *as written* is four to ten digits long.
+
+    Padding counts here: ``0911`` is a four-digit PIN and ``0000`` is a four-digit
+    PIN too, even though their integer values are 911 and 0.
+    """
+    return digits.isdigit() and PIN_MIN_DIGITS <= len(digits) <= PIN_MAX_DIGITS
+
+
 def is_well_known_pin(value: int) -> bool:
-    """Return ``True`` for a PIN or date shape that a person would choose.
+    """Return ``True`` for a PIN or date shape that a person would choose."""
+    return is_well_known_pin_digits(str(value))
+
+
+def is_well_known_pin_digits(digits: str) -> bool:
+    """Return ``True`` when *digits*, as written, is a chosen PIN or date shape.
 
     The shapes are repeated digits (``1111``, ``111111``), counting runs up or
     down including the ``1234567890`` wrap (``123456``, ``654321``), a repeated
-    block (``19871987``, ``123123``) and a day/month/year date (``20012002``).
-    These are signs of a chosen password; a plain integer count has none of them,
-    which is why digit length alone is not used as evidence.
+    block (``19871987``, ``123123``) and a date (``0911``, ``20012002``). These
+    are signs of a chosen password; a plain integer count has none of them, which
+    is why digit length alone is not used as evidence.
     """
-    digits = str(value)
-    if not (PIN_MIN_DIGITS <= len(digits) <= PIN_MAX_DIGITS):
+    if not is_pin_shaped_digits(digits):
         return False
     if len(set(digits)) == 1:
         return True
@@ -196,7 +213,9 @@ __all__ = [
     "count_non_hex",
     "is_hex",
     "is_pin_shaped",
+    "is_pin_shaped_digits",
     "is_well_known_pin",
+    "is_well_known_pin_digits",
     "looks_like_malformed_number",
     "looks_like_plaintext",
     "looks_like_plaintext_secret",

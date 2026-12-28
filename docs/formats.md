@@ -38,8 +38,10 @@ are the same key. The count of normalised records appears as
 
 * ASCII digits only — no sign, no separators, no decimals, no exponent.
 * Leading zeros are parsed (`007` → `7`) and remembered. Padding is a normal
-  export format and is not refused by itself; it only counts when the padded
-  value is a PIN or date shape, or when it repeats on many digests.
+  export format and is not refused by itself, but the PIN and date shape is judged
+  on the field *as written*: `0911` is a four-digit date, and a zero written with
+  four or more digits (`0000`) is `plaintext_suspected` rather than `zero_count`.
+  Ordinary padded counts (`000005`, `000120`) are unaffected.
 * All-digit values are indistinguishable from counts line by line, so
   `123456` is accepted as a frequency here and judged at input level by the
   count-shape guard, which uses PIN and date shapes and repeats across distinct
@@ -66,9 +68,10 @@ frequency column looks like numeric passwords rather than a distribution:
   values, each on three or more *different* digests.
 
 Digit length is never evidence on its own, so a top-300 export with counts in the
-millions runs, and so does a zero-padded export (`000005`). Counts of 1, 2 or
-100000 shared by many digests are fine. The check runs per file and again over all
-inputs, so many small files are judged together; the message names the
+millions runs, and so does a zero-padded export (`000005`). The shape is judged on
+the count as written, so padding cannot hide a PIN (`0911`, `0000`). Counts of 1,
+2 or 100000 shared by many digests are fine. The check runs per file and again over
+all inputs, so many small files are judged together; the message names the
 contributing files and never echoes a value.
 
 ## Encoding

@@ -41,7 +41,7 @@ Hard scope limits (do not violate, do not weaken the tests that enforce them):
 src/breach_analyzer/   package (privacy, parsing, aggregator, stats, reporting,
                        schema, generator, memory, analysis, cli)
 src/breach_analyzer/schemas/report.schema.json   report contract
-tests/                 388 pytest tests (unit → CLI in-process → CLI subprocess →
+tests/                 395 pytest tests (unit → CLI in-process → CLI subprocess →
                        integration), 97 % combined coverage
 fixtures/              committed synthetic fixtures (regenerable)
 docs/                  usage, formats, memory model, report schema, architecture,

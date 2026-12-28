@@ -4,6 +4,26 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] - PIN shape judged on the count as written
+
+The last review of the count-shape guard found one number-only limit: a PIN hidden
+behind padding. `tests/test_review_round3_regressions.py` covers both sides.
+
+### Fixed
+
+* **A padded PIN slipped through.** The PIN and date shape is now judged on the
+  count *as written*, so `0911` is a four-digit date and `0000` is a four-digit
+  PIN. A zero-valued count written with four or more digits is `plaintext_suspected`
+  rather than `zero_count`, because a zero count is written `0`. Ordinary padded
+  counts (`000005`, `000120`, `00100`) still run: repeats are still tracked by
+  value, so padding never turns a count into a PIN.
+
+### Changed
+
+* README states the remaining gaps: 3-digit and 11- to 12-digit PINs, a few tiny
+  files next to a very large clean file, and a padded PIN whose written form and
+  value match no shape.
+
 ## [Unreleased] - count-shape guard reworked after the third review
 
 The third review of the cracked-list guard found that the all-digit password check

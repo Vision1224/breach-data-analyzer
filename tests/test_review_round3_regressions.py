@@ -279,3 +279,63 @@ def test_two_tiny_pin_files_are_named_together(tmp_path: Path, capsys) -> None:
     assert code == cli.EXIT_UNSAFE, captured.out
     assert first.name in captured.err and second.name in captured.err
     assert "4821" not in captured.err and "9182" not in captured.err
+
+
+def test_zero_padded_pin_is_judged_as_written(tmp_path: Path, capsys) -> None:
+    # 0911 is a four-digit PIN/date as written; stripping the padding would leave
+    # 911, a three-digit value the check never sees.
+    dataset = _write(
+        tmp_path / "padded-pin.txt",
+        [f"{_digest(index)}:0911" for index in range(60)] + _small_counts(40, 700),
+    )
+    code = cli.main(["analyze", str(dataset), "--quiet"])
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_UNSAFE, captured.out
+    assert dataset.name in captured.err
+    assert "0911" not in captured.err
+
+
+def test_zero_written_as_a_pin_is_refused(tmp_path: Path, capsys) -> None:
+    # 0000 is a four-digit PIN, not a zero count: the value is 0, but as written
+    # it is a password shape and must count toward the plaintext ratio.
+    dataset = _write(
+        tmp_path / "zero-pin.txt",
+        [f"{_digest(index)}:0000" for index in range(60)] + _small_counts(60, 800),
+    )
+    code = cli.main(["analyze", str(dataset), "--quiet"])
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_UNSAFE, captured.out
+    assert "0000" not in captured.err
+
+
+@pytest.mark.parametrize("token", ("911", "12345678901", "004821"))
+def test_documented_gaps_still_pass(token: str, tmp_path: Path, capsys) -> None:
+    # README lists these as known gaps: out-of-window lengths, and a padded PIN
+    # whose written form and value match no shape.
+    dataset = _write(
+        tmp_path / "gap.txt",
+        [f"{_digest(index)}:{token}" for index in range(60)] + _small_counts(40, 700),
+    )
+    code = cli.main(["analyze", str(dataset), "--quiet"])
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_OK, captured.err
+
+
+def test_tiny_pin_files_next_to_a_large_clean_file_still_pass(
+    tmp_path: Path, capsys
+) -> None:
+    clean = _write(tmp_path / "big.txt", _small_counts(5000, 20_000))
+    tiny = [
+        _write(
+            tmp_path / f"tiny-{index}.txt",
+            [
+                f"{_digest(50_000 + index * 10 + offset)}:"
+                f"{PLAIN_PINS[offset % len(PLAIN_PINS)]}"
+                for offset in range(4)
+            ],
+        )
+        for index in range(3)
+    ]
+    code = cli.main(["analyze", str(clean), *[str(path) for path in tiny], "--quiet"])
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_OK, captured.err
