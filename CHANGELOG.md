@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased] - PIN shape judged on the count as written
 
+* Add an end-to-end redaction kit that checks fake secrets across CLI report and error channels.
+
 The last review of the count-shape guard found one number-only limit: a PIN hidden
 behind padding. `tests/test_review_round3_regressions.py` covers both sides.
 

@@ -1,0 +1,66 @@
+[
+  {
+    "name": "plaintext hash field",
+    "text": "KITPlaintextKey!927:7\n",
+    "secret": "KITPlaintextKey!927",
+    "outcome": "refusal"
+  },
+  {
+    "name": "plaintext warning mode",
+    "text": "KITWarningValue!927:7\n",
+    "args": ["--no-fail-on-unsafe", "--max-malformed-ratio", "1"],
+    "secret": "KITWarningValue!927",
+    "outcome": "report"
+  },
+  {
+    "name": "plaintext count field",
+    "text": "b61ebb11268dd6f23b0f2a22d7236acd5cfc4246:KITCountValue!927\n",
+    "secret": "KITCountValue!927",
+    "outcome": "refusal"
+  },
+  {
+    "name": "extra field",
+    "text": "b61ebb11268dd6f23b0f2a22d7236acd5cfc4246,7,KITExtraValue!927\n",
+    "format": "csv",
+    "secret": "KITExtraValue!927",
+    "outcome": "refusal"
+  },
+  {
+    "name": "header and CSV",
+    "text": "KITHeaderValue!927,frequency\n0f2ecc1948ccf9d0a32045ab6854b6b8,7\n",
+    "format": "csv",
+    "args": ["--csv-header", "--strict-hashes"],
+    "digest_algorithm": "md5",
+    "digest_seed": "kit-fake-md5-input",
+    "secret": "KITHeaderValue!927",
+    "outcome": "report"
+  },
+  {
+    "name": "gzip whitespace and permissive mode",
+    "text": "83d9e59cfe3c487d1a0f650ae2fe70b02ba91496156e09646bd2a0413fcd1e52 9\n",
+    "format": "whitespace",
+    "gzip": true,
+    "args": ["--no-strict-hashes"],
+    "digest_algorithm": "sha256",
+    "digest_seed": "kit-fake-sha256-input",
+    "secret": "83d9e59cfe3c487d1a0f650ae2fe70b02ba91496156e09646bd2a0413fcd1e52",
+    "outcome": "report"
+  },
+  {
+    "name": "malformed record",
+    "text": "b61ebb11268dd6f23b0f2a22d7236acd5cfc4246:4\n0f2ecc1948ccf9d0a32045ab6854b6b8:2\n83d9e59cfe3c487d1a0f650ae2fe70b02ba91496156e09646bd2a0413fcd1e52:3\nb61ebb11268dd6f23b0f2a22d7236acd5cfc4246:5\nabcde:3\n",
+    "args": ["--max-malformed-ratio", "0"],
+    "secret": "abcde",
+    "outcome": "threshold"
+  },
+  {
+    "name": "maximum mask length still masks digest",
+    "text": "83d9e59cfe3c487d1a0f650ae2fe70b02ba91496156e09646bd2a0413fcd1e52:11\n",
+    "args": ["--mask-visible", "999999"],
+    "digest_algorithm": "sha256",
+    "digest_seed": "kit-fake-sha256-input",
+    "secret": "83d9e59cfe3c487d1a0f650ae2fe70b02ba91496156e09646bd2a0413fcd1e52",
+    "expected_visible": 32,
+    "outcome": "report"
+  }
+]
