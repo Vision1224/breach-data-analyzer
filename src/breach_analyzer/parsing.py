@@ -395,22 +395,34 @@ class StreamingParser:
             self.stats.header_lines += 1
             return None
 
-        if len(fields) > 2:
-            # Validate the key first: an invalid key is a plaintext candidate even
-            # when the extra columns are numeric. Returning early keeps the
-            # plaintext count at one per line.
-            if self._validate_key(fields[0].strip()) is None:
-                return None
-            if any(looks_like_plaintext_secret(field.strip()) for field in fields[1:]):
-                self._reject_plaintext("extra field looks like a plaintext secret")
+        # Check every field for plaintext before the key's hash-length verdict,
+        # which would otherwise hide a password in the frequency or an extra
+        # column. One line is counted once, whichever field matched.
+        key_field = fields[0].strip()
+        key_plaintext = self._key_is_plaintext(key_field)
+        other_plaintext = len(fields) > 1 and any(
+            looks_like_plaintext_secret(field.strip()) for field in fields[1:]
+        )
+        if key_plaintext or other_plaintext:
+            if key_plaintext:
+                detail = "non-hexadecimal token rejected by privacy guard"
+            elif len(fields) > 2:
+                detail = "extra field looks like a plaintext secret"
             else:
-                self._reject(
-                    MalformedReason.TOO_MANY_FIELDS,
-                    f"expected at most 2 fields, found {len(fields)}",
-                )
+                detail = "non-numeric frequency field looks like a plaintext secret"
+            self._reject_plaintext(detail)
             return None
 
-        normalised = self._validate_key(fields[0].strip())
+        if len(fields) > 2:
+            if self._validate_key(key_field) is None:
+                return None
+            self._reject(
+                MalformedReason.TOO_MANY_FIELDS,
+                f"expected at most 2 fields, found {len(fields)}",
+            )
+            return None
+
+        normalised = self._validate_key(key_field)
         if normalised is None:
             return None
 
@@ -487,6 +499,18 @@ class StreamingParser:
         evidence.occurrences += 1
         if key != evidence.first_key:
             evidence.other_keys = True
+
+    def _key_is_plaintext(self, field: str) -> bool:
+        """Whether the key field is plaintext rather than a hex digest attempt.
+
+        An all-hexadecimal token of the wrong length is a malformed digest, not
+        a password, so it keeps its ``invalid_hash_length`` reason code.
+        """
+        if not field:
+            return False
+        if self.config.strict_hashes:
+            return classify_hash(field) is None and count_non_hex(field) > 0
+        return not is_hex(field)
 
     def _validate_key(self, field: str) -> Optional[str]:
         if not field:

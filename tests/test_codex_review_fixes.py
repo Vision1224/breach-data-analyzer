@@ -475,3 +475,89 @@ def test_too_many_fields_secret_never_reaches_a_rendered_report(tmp_path: Path) 
     assert PASSWORD not in payload
     for fmt in ("text", "markdown"):
         assert PASSWORD not in render(report, fmt)
+
+
+# --------------------------------------------------------------------------- #
+# 7. Every field is checked even when the key has the wrong hash length
+# --------------------------------------------------------------------------- #
+
+PLAINTEXT_KEY_LENGTHS = [31, 32, 33, 39, 40, 41]
+PLAINTEXT_POSITIONS = ["second", "third"]
+
+
+def _hex_key(length: int) -> str:
+    return _digest(500 + length, length)
+
+
+def _line_with_plaintext_field(length: int, layout: str, position: str) -> tuple[str, str]:
+    separator, _ = FORMAT_SEPARATORS[layout]
+    token = f"FakePw{length}{position}!"
+    key = _hex_key(length)
+    if position == "second":
+        return f"{key}{separator}{token}", token
+    return f"{key}{separator}1{separator}{token}", token
+
+
+@pytest.mark.parametrize("length", PLAINTEXT_KEY_LENGTHS)
+@pytest.mark.parametrize("layout", FORMAT_SEPARATORS, ids=FORMAT_SEPARATORS.keys())
+@pytest.mark.parametrize("position", PLAINTEXT_POSITIONS)
+def test_plaintext_field_is_caught_regardless_of_key_hash_length(
+    length: int, layout: str, position: str
+) -> None:
+    _, expected_format = FORMAT_SEPARATORS[layout]
+    line, _ = _line_with_plaintext_field(length, layout, position)
+    parser, records = _parse((line + "\n").encode(), record_format=expected_format)
+    assert records == []
+    assert parser.stats.plaintext_candidates == 1
+    assert dict(parser.stats.malformed) == {MalformedReason.PLAINTEXT_SUSPECTED.value: 1}
+
+
+@pytest.mark.parametrize("length", PLAINTEXT_KEY_LENGTHS)
+@pytest.mark.parametrize("layout", FORMAT_SEPARATORS, ids=FORMAT_SEPARATORS.keys())
+@pytest.mark.parametrize("position", PLAINTEXT_POSITIONS)
+def test_cli_refuses_plaintext_field_regardless_of_key_hash_length(
+    tmp_path: Path, capsys, length: int, layout: str, position: str
+) -> None:
+    _, expected_format = FORMAT_SEPARATORS[layout]
+    line, token = _line_with_plaintext_field(length, layout, position)
+    dataset = tmp_path / f"plaintext-{length}-{layout}-{position}.txt"
+    dataset.write_text(line + "\n", encoding="utf-8")
+
+    code = cli.main(["analyze", str(dataset), "--input-format", expected_format.value, "--quiet"])
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_UNSAFE
+    assert token not in captured.out
+    assert token not in captured.err
+
+
+def test_plaintext_fields_count_once_per_line() -> None:
+    key = _hex_key(31)
+    line = f"{key}:FakePwSecond!:FakePwThird!"
+    parser, records = _parse(line.encode(), record_format=RecordFormat.COLON)
+    assert records == []
+    assert parser.stats.plaintext_candidates == 1
+    assert dict(parser.stats.malformed) == {MalformedReason.PLAINTEXT_SUSPECTED.value: 1}
+
+
+def test_wrong_length_key_plaintext_is_never_rendered(tmp_path: Path, capsys) -> None:
+    key = _hex_key(31)
+    token = "FakePwNeverShown!"
+    dataset = tmp_path / "plaintext.txt"
+    dataset.write_text(f"{key}:{token}\n", encoding="utf-8")
+    code = cli.main(
+        [
+            "analyze",
+            str(dataset),
+            "--no-fail-on-unsafe",
+            "--max-malformed-ratio",
+            "1.0",
+            "--report-format",
+            "json",
+            "--quiet",
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_OK
+    assert json.loads(captured.out)["parsing"]["plaintext_candidates"] == 1
+    assert token not in captured.out
+    assert token not in captured.err
