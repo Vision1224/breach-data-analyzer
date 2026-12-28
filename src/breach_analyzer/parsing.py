@@ -49,6 +49,11 @@ PIN_TRACKER_CAPACITY = 4096
 #: rejected so that hex-shaped words ("beef", "dead") cannot become keys.
 MIN_PERMISSIVE_HEX_LEN = 8
 
+#: Format detection needs this many non-blank, decodable lines. Blank or invalid
+#: lines are skipped without being retained, so a long junk prefix cannot make
+#: sampling memory grow or hide the records that follow it.
+FORMAT_SAMPLE_USABLE_LINES = 20
+
 
 class RecordFormat(str, Enum):
     """Supported record layouts."""
@@ -209,8 +214,11 @@ class StreamingParser:
             if self.config.record_format is RecordFormat.AUTO
             else self.config.record_format
         )
-        self._pending: List[bytes] = []
+        # Decoded lines buffered during sampling, paired with their original
+        # line numbers. They were already counted and hashed while sampled.
+        self._pending: List[Tuple[str, int]] = []
         self._first_data_line = True
+        self._issue_line: Optional[int] = None
 
     # ------------------------------------------------------------------ input
     def parse_path(self, path: str) -> Iterator[ParsedRecord]:
@@ -238,19 +246,30 @@ class StreamingParser:
         """Parse any binary stream, enforcing the line-length bound."""
         self._pending = []
         self._first_data_line = True
+        self._issue_line = None
         self.detected_format = self._resolve_format(stream)
         while True:
             if self._pending:
-                raw_line = self._pending.pop(0)
-            else:
-                raw_line = stream.readline(self.config.max_line_bytes + 1)
+                line, line_number = self._pending.pop(0)
+                self._issue_line = line_number
+                try:
+                    record = self._parse_line(line)
+                finally:
+                    self._issue_line = None
+                if record is not None:
+                    yield record
+                continue
+            raw_line = stream.readline(self.config.max_line_bytes + 1)
             if not raw_line:
                 break
             self.stats.bytes_read += len(raw_line)
             self.digest.update(raw_line)
             self.stats.lines_read += 1
             if len(raw_line) > self.config.max_line_bytes:
-                self._drain(stream)
+                # readline() can return exactly max_line_bytes + 1 bytes ending
+                # in the newline. Draining then would swallow the next record.
+                if not raw_line.endswith(b"\n"):
+                    self._drain(stream)
                 self._reject_unverifiable_line()
                 continue
             self.stats.max_line_bytes = max(self.stats.max_line_bytes, len(raw_line))
@@ -265,6 +284,7 @@ class StreamingParser:
             record = self._parse_line(line)
             if record is not None:
                 yield record
+        self.issues.sort(key=lambda issue: issue.line_number)
 
     # ------------------------------------------------------------------ internals
     def _drain(self, stream: BinaryIO) -> None:
@@ -281,25 +301,65 @@ class StreamingParser:
     def _resolve_format(self, stream: BinaryIO) -> RecordFormat:
         if self.config.record_format is not RecordFormat.AUTO:
             return self.config.record_format
-        seekable = stream.seekable()
-        position = stream.tell() if seekable else 0
+        if not stream.seekable():
+            return self._sample_non_seekable(stream)
+
+        # Seekable input is scanned without retention, then re-read normally.
+        position = stream.tell()
         sample: List[str] = []
-        sampled_raw: List[bytes] = []
-        while len(sample) < 20:
+        while len(sample) < FORMAT_SAMPLE_USABLE_LINES:
             raw = stream.readline(self.config.max_line_bytes + 1)
             if not raw:
                 break
-            sampled_raw.append(raw)
+            if len(raw) > self.config.max_line_bytes:
+                while raw and not raw.endswith(b"\n"):
+                    raw = stream.readline(self.config.max_line_bytes + 1)
+                continue
             try:
                 text = _strip_bom(raw.decode("utf-8")).strip()
             except UnicodeDecodeError:
                 continue
-            if text:
+            if text and b"\x00" not in raw:
                 sample.append(text)
-        if seekable:
-            stream.seek(position)
-        else:
-            self._pending.extend(sampled_raw)
+        stream.seek(position)
+        return detect_format(sample)
+
+    def _sample_non_seekable(self, stream: BinaryIO) -> RecordFormat:
+        """Sample a non-seekable stream, replaying only format-dependent lines.
+
+        Blank, over-long, binary and invalid-UTF-8 lines do not depend on the
+        record layout, so they are counted and rejected immediately. Only
+        non-blank decodable lines are buffered, which keeps the replay buffer
+        bounded by ``FORMAT_SAMPLE_USABLE_LINES`` however long the junk prefix is.
+        """
+        sample: List[str] = []
+        while len(sample) < FORMAT_SAMPLE_USABLE_LINES:
+            raw = stream.readline(self.config.max_line_bytes + 1)
+            if not raw:
+                break
+            self.stats.bytes_read += len(raw)
+            self.digest.update(raw)
+            self.stats.lines_read += 1
+            if len(raw) > self.config.max_line_bytes:
+                if not raw.endswith(b"\n"):
+                    self._drain(stream)
+                self._reject_unverifiable_line()
+                continue
+            self.stats.max_line_bytes = max(self.stats.max_line_bytes, len(raw))
+            if b"\x00" in raw:
+                self._reject(MalformedReason.BINARY_CONTENT, "NUL byte in record")
+                continue
+            try:
+                line = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                self._reject(MalformedReason.INVALID_ENCODING, "record is not valid UTF-8")
+                continue
+            text = _strip_bom(line).strip()
+            if not text:
+                self._parse_line(line)
+                continue
+            sample.append(text)
+            self._pending.append((line, self.stats.lines_read))
         return detect_format(sample)
 
     def _parse_line(self, line: str) -> Optional[ParsedRecord]:
@@ -335,19 +395,34 @@ class StreamingParser:
             self.stats.header_lines += 1
             return None
 
-        if len(fields) > 2:
-            # The key is validated on its own; only the extra columns can hide a
-            # password here, otherwise every digest-shaped key would match.
-            if any(looks_like_plaintext_secret(field.strip()) for field in fields[1:]):
-                self._reject_plaintext("extra field looks like a plaintext secret")
+        # Check every field for plaintext before the key's hash-length verdict,
+        # which would otherwise hide a password in the frequency or an extra
+        # column. One line is counted once, whichever field matched.
+        key_field = fields[0].strip()
+        key_plaintext = self._key_is_plaintext(key_field)
+        other_plaintext = len(fields) > 1 and any(
+            looks_like_plaintext_secret(field.strip()) for field in fields[1:]
+        )
+        if key_plaintext or other_plaintext:
+            if key_plaintext:
+                detail = "non-hexadecimal token rejected by privacy guard"
+            elif len(fields) > 2:
+                detail = "extra field looks like a plaintext secret"
             else:
-                self._reject(
-                    MalformedReason.TOO_MANY_FIELDS,
-                    f"expected at most 2 fields, found {len(fields)}",
-                )
+                detail = "non-numeric frequency field looks like a plaintext secret"
+            self._reject_plaintext(detail)
             return None
 
-        normalised = self._validate_key(fields[0].strip())
+        if len(fields) > 2:
+            if self._validate_key(key_field) is None:
+                return None
+            self._reject(
+                MalformedReason.TOO_MANY_FIELDS,
+                f"expected at most 2 fields, found {len(fields)}",
+            )
+            return None
+
+        normalised = self._validate_key(key_field)
         if normalised is None:
             return None
 
@@ -425,6 +500,18 @@ class StreamingParser:
         if key != evidence.first_key:
             evidence.other_keys = True
 
+    def _key_is_plaintext(self, field: str) -> bool:
+        """Whether the key field is plaintext rather than a hex digest attempt.
+
+        An all-hexadecimal token of the wrong length is a malformed digest, not
+        a password, so it keeps its ``invalid_hash_length`` reason code.
+        """
+        if not field:
+            return False
+        if self.config.strict_hashes:
+            return classify_hash(field) is None and count_non_hex(field) > 0
+        return not is_hex(field)
+
     def _validate_key(self, field: str) -> Optional[str]:
         if not field:
             self._reject(MalformedReason.INVALID_HASH_CHARSET, "empty key field")
@@ -485,7 +572,12 @@ class StreamingParser:
     def _reject(self, reason: MalformedReason, detail: str) -> None:
         self.stats.malformed[reason.value] += 1
         if len(self.issues) < self.config.collect_issues_limit:
-            self.issues.append(ParseIssue(self.stats.lines_read, reason, detail))
+            line_number = (
+                self._issue_line
+                if self._issue_line is not None
+                else self.stats.lines_read
+            )
+            self.issues.append(ParseIssue(line_number, reason, detail))
 
 
 def _strip_bom(text: str) -> str:
