@@ -18,7 +18,7 @@ import os
 from collections import Counter
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import BinaryIO, Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import BinaryIO, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from .errors import InputError
 from .privacy import (
@@ -322,7 +322,7 @@ class StreamingParser:
             if text and b"\x00" not in raw:
                 sample.append(text)
         stream.seek(position)
-        return detect_format(sample)
+        return detect_format(sample, self.config.strict_hashes)
 
     def _sample_non_seekable(self, stream: BinaryIO) -> RecordFormat:
         """Sample a non-seekable stream, replaying only format-dependent lines.
@@ -360,7 +360,7 @@ class StreamingParser:
                 continue
             sample.append(text)
             self._pending.append((line, self.stats.lines_read))
-        return detect_format(sample)
+        return detect_format(sample, self.config.strict_hashes)
 
     def _parse_line(self, line: str) -> Optional[ParsedRecord]:
         text = _strip_bom(line).strip()
@@ -590,19 +590,27 @@ def _is_int(value: str) -> bool:
     return bool(value) and value.isascii() and value.isdigit()
 
 
-def detect_format(sample: Sequence[str]) -> RecordFormat:
+def detect_format(
+    sample: Sequence[str], strict_hashes: bool = True
+) -> RecordFormat:
     """Infer the record layout from a bounded sample of non-empty lines.
 
     Each candidate format is credited for every sample line it can parse; ties
-    are broken by ``_FORMAT_ORDER`` so the result is deterministic.
+    are broken by ``_FORMAT_ORDER`` so the result is deterministic. Permissive
+    mode must accept truncated hex keys here as well, otherwise a valid
+    whitespace, CSV or plain record whose key length is not a standard digest
+    length is misdetected as colon format and rejected.
     """
     if not sample:
         return RecordFormat.COLON
+    key_ok = _strict_key_ok if strict_hashes else _permissive_key_ok
     scores = {
-        RecordFormat.COLON: sum(1 for line in sample if _scores_colon(line)),
-        RecordFormat.WHITESPACE: sum(1 for line in sample if _scores_whitespace(line)),
-        RecordFormat.CSV: sum(1 for line in sample if _scores_csv(line)),
-        RecordFormat.PLAIN: sum(1 for line in sample if classify_hash(line.strip()) is not None),
+        RecordFormat.COLON: sum(1 for line in sample if _scores_colon(line, key_ok)),
+        RecordFormat.WHITESPACE: sum(
+            1 for line in sample if _scores_whitespace(line, key_ok)
+        ),
+        RecordFormat.CSV: sum(1 for line in sample if _scores_csv(line, key_ok)),
+        RecordFormat.PLAIN: sum(1 for line in sample if key_ok(line.strip())),
     }
     best = max(_FORMAT_ORDER, key=lambda fmt: (scores[fmt], -_FORMAT_ORDER.index(fmt)))
     if scores[best] == 0:
@@ -618,19 +626,27 @@ _FORMAT_ORDER = (
 )
 
 
-def _scores_colon(line: str) -> bool:
-    return _scores_pair(line.split(":"))
+def _strict_key_ok(token: str) -> bool:
+    return classify_hash(token) is not None
 
 
-def _scores_whitespace(line: str) -> bool:
-    return _scores_pair(line.split())
+def _permissive_key_ok(token: str) -> bool:
+    return is_hex(token) and len(token) >= MIN_PERMISSIVE_HEX_LEN
 
 
-def _scores_csv(line: str) -> bool:
-    return _scores_pair([part.strip() for part in line.split(",")])
+def _scores_colon(line: str, key_ok: Callable[[str], bool]) -> bool:
+    return _scores_pair(line.split(":"), key_ok)
 
 
-def _scores_pair(parts: Sequence[str]) -> bool:
+def _scores_whitespace(line: str, key_ok: Callable[[str], bool]) -> bool:
+    return _scores_pair(line.split(), key_ok)
+
+
+def _scores_csv(line: str, key_ok: Callable[[str], bool]) -> bool:
+    return _scores_pair([part.strip() for part in line.split(",")], key_ok)
+
+
+def _scores_pair(parts: Sequence[str], key_ok: Callable[[str], bool]) -> bool:
     """Credit a two-field line whose frequency is a number *or* a secret.
 
     Crediting secret-shaped frequencies keeps format detection working for a
@@ -640,7 +656,7 @@ def _scores_pair(parts: Sequence[str]) -> bool:
     if len(parts) != 2:
         return False
     key, count = parts[0].strip(), parts[1].strip()
-    if classify_hash(key) is None:
+    if not key_ok(key):
         return False
     return _is_int(count) or looks_like_plaintext_secret(count)
 

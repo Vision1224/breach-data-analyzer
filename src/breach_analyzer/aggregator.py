@@ -218,7 +218,8 @@ class BoundedAggregator:
                     MERGE_PREFIX, f"{self.stats.merge_rounds:03d}-{len(merged):05d}"
                 )
                 self._created.append(path)
-                self._write_run(path, self._merged(group))
+                written = self._write_run(path, self._merged(group))
+                self.stats.bytes_spilled += written
                 merged.append(path)
             self.stats.merge_rounds += 1
             runs = merged
