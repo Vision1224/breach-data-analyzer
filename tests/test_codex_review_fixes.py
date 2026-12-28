@@ -561,3 +561,71 @@ def test_wrong_length_key_plaintext_is_never_rendered(tmp_path: Path, capsys) ->
     assert json.loads(captured.out)["parsing"]["plaintext_candidates"] == 1
     assert token not in captured.out
     assert token not in captured.err
+
+
+# --------------------------------------------------------------------------- #
+# 8. Masking caps every key at half its length, not only classified digests
+# --------------------------------------------------------------------------- #
+
+MASK_KEY_LENGTHS = [31, 32, 33, 39, 40, 41]
+VISIBLE_KINDS = ["half-1", "half", "half+1", "length"]
+
+
+def _visible_amount(kind: str, length: int) -> int:
+    half = length // 2
+    return {"half-1": half - 1, "half": half, "half+1": half + 1, "length": length}[kind]
+
+
+def _assert_half_cap(report: dict, key: str) -> None:
+    prefixes = [item["hash_prefix"] for item in report["frequency"]["top_hashes"]]
+    assert prefixes
+    for prefix in prefixes:
+        assert prefix.endswith("\u2026")
+        assert len(prefix) - 1 <= len(key) // 2
+    for fmt in ("json", "text", "markdown"):
+        assert key not in render(report, fmt)
+
+
+@pytest.mark.parametrize("length", MASK_KEY_LENGTHS)
+@pytest.mark.parametrize("strict", [True, False], ids=["strict", "permissive"])
+@pytest.mark.parametrize("visible_kind", VISIBLE_KINDS)
+def test_mask_visible_never_shows_more_than_half_a_key(
+    tmp_path: Path, length: int, strict: bool, visible_kind: str
+) -> None:
+    key = _hex_key(length)
+    dataset = tmp_path / f"key-{length}-{strict}-{visible_kind}.txt"
+    dataset.write_text(f"{key}:3\n", encoding="utf-8")
+    report = analyze(
+        AnalysisOptions(
+            paths=[str(dataset)],
+            deterministic=True,
+            top_k=1,
+            strict_hashes=strict,
+            mask_visible=_visible_amount(visible_kind, length),
+            fail_on_unsafe=False,
+            max_malformed_ratio=1.0,
+        )
+    )
+    if report["frequency"]["top_hashes"]:
+        _assert_half_cap(report, key)
+    else:
+        # Strict mode deliberately refuses an unnamed key length.
+        assert strict and length not in (32, 40)
+        for fmt in ("json", "text", "markdown"):
+            assert key not in render(report, fmt)
+
+
+def test_permissive_sixteen_hex_key_shows_at_most_half(tmp_path: Path) -> None:
+    key = _hex_key(16)
+    dataset = tmp_path / "key-16.txt"
+    dataset.write_text(f"{key}:3\n", encoding="utf-8")
+    report = analyze(
+        AnalysisOptions(
+            paths=[str(dataset)],
+            deterministic=True,
+            top_k=1,
+            strict_hashes=False,
+            mask_visible=15,
+        )
+    )
+    _assert_half_cap(report, key)

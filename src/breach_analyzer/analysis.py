@@ -447,9 +447,10 @@ def _top_hashes(
     visible = options.mask_visible
     for rank, (count, key) in enumerate(entries, start=1):
         prefix_length = visible
-        if not options.include_full_hashes and prefix_length >= len(key):
-            # Covers permissive-mode hex keys that classify_hash() does not name.
-            prefix_length = len(key) // 2
+        if not options.include_full_hashes:
+            # Every key, named digest or permissive hex token, keeps at least
+            # half of its characters hidden.
+            prefix_length = min(prefix_length, len(key) // 2)
         item: Dict[str, object] = {
             "rank": rank,
             "hash_prefix": mask(key, prefix_length),
