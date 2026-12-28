@@ -4,6 +4,48 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] - cracked-list privacy guard
+
+A cracked-password list writes `<digest>:<password>`, putting the password
+exactly where the frequency belongs. Such lines were classified
+`non_integer_count`, so they never counted toward `--max-plaintext-ratio`: a
+file that was 40 % cracked passwords was analysed and reported as a pass, and a
+file that was 100 % cracked passwords exited `2` on the malformed threshold
+instead of being refused with exit `3`.
+
+### Fixed
+
+* **Cracked lists bypassed the plaintext refusal.** `StreamingParser` now
+  classifies a non-numeric frequency field as `plaintext_suspected` when it is
+  secret-shaped, so it counts toward the plaintext ratio and the run is refused
+  with exit `3`. A digit-led broken number (`12a`, `1.5`, `0x10`, `+7`) keeps
+  `non_integer_count`, and an all-hexadecimal field is treated as digest-shaped
+  material rather than a password, so existing reason codes for those shapes are
+  unchanged. A password in an extra field (`<digest>:<password>:<extra>`) is
+  caught the same way, and `too_many_fields` is reserved for lines whose extra
+  fields are not secret-shaped.
+* **Format detection hid cracked lists from the guard.** Auto-detection credited
+  a layout only when the frequency parsed as an integer, so a cracked list using
+  tabs, spaces or commas scored zero everywhere, fell back to `colon` and was
+  reported as `missing_count`. A secret-shaped frequency now credits its layout,
+  so the colon, tab, space and comma layouts all reach the guard.
+
+### Changed
+
+* `privacy.py` gains `looks_like_malformed_number` and
+  `looks_like_plaintext_secret`; `parsing.py` funnels every plaintext rejection
+  through `StreamingParser._reject_plaintext`, which increments the candidate
+  counter and records a fixed detail only. No rejected value is stored, logged,
+  spilled or rendered.
+
+### Tests
+
+* `tests/test_cracked_list_guard.py` adds 19 test functions (54 cases):
+  classification of password-shaped frequency fields, unchanged codes for
+  malformed numbers, refusal with exit `3` for a 40 % mix and a 100 % cracked
+  file across all four separators, report counters, and a grep of every report
+  and spill file for the placeholder passwords.
+
 ## [Unreleased] - bounded-processing corrections (OH-14)
 
 Verification and corrections for the OH-14 assignment: external-merge bounds,

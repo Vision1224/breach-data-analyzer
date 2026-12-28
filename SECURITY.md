@@ -16,6 +16,7 @@ therefore about **data handling** rather than remote attack surface.
 | Digest masking by default | Top-K digests are truncated to `--mask-visible` characters unless `--include-full-hashes` is passed. |
 | Refusal of plaintext input | Above `--max-plaintext-ratio` the run exits with code `3` and names no content. |
 | No configuration stores plaintext | Non-hexadecimal tokens are rejected in strict and permissive modes alike; the `--allow-plaintext-aggregation` escape hatch of revision `29006cd` was removed after review, and `privacy.plaintext_tokens_aggregated` is pinned to `false`. |
+| No cracked-list bypass | A password in the frequency field (`<digest>:<password>`) or in an extra field is classified `plaintext_suspected` and counts toward the ratio; only the fixed reason detail is retained, never the value. `tests/test_cracked_list_guard.py` covers the colon, tab, space and comma layouts and greps every report and spill file for the placeholder passwords. |
 | Bounded resource use | Line length, resident keys, statistics tables and top-K are all capped. |
 | No secrets in the repository | No credentials, tokens or dataset artifacts are committed; `demo/output/` is git-ignored. |
 
@@ -24,6 +25,13 @@ therefore about **data handling** rather than remote attack surface.
 * The plaintext heuristic is a safety net, not a classifier. It can miss
   plaintext that happens to be valid hexadecimal (for example a hex-encoded
   secret), and it can reject legitimate non-hex identifiers.
+* Two shapes still slip past the guard and land in `non_integer_count`: a
+  password in the frequency field that begins with a digit or sign (`123456`,
+  `1qaz2wsx`) because it looks like a broken number, and one that is entirely
+  hexadecimal (`deadbeef`). Neither is ever stored or echoed, but neither counts
+  toward `--max-plaintext-ratio`.
+* A frequency field that is itself a bare integer is indistinguishable from a
+  password that is all digits, so `<digest>:123456` is accepted as a count.
 * Spill run files are written in plain text to a temporary directory. They
   contain digests and counts only, and are removed when the aggregator closes,
   but a crash or `SIGKILL` can leave them behind. Use `--temp-dir` on an

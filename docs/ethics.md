@@ -43,6 +43,11 @@ The parser treats every token as untrusted:
 * Strict mode accepts only hexadecimal tokens whose length matches MD5, SHA-1,
   SHA-224, SHA-256, SHA-384 or SHA-512.
 * Anything else is classified `plaintext_suspected` and counted.
+* The frequency field is checked too, because a cracked-password list writes
+  `<digest>:<password>`. A field there that is neither a decimal integer nor a
+  broken number (`12a`, `1.5`, `0x10`) is classified `plaintext_suspected` and
+  counted, as is a password in an extra field. A signed value such as `-3`
+  stays `negative_count`.
 * If `plaintext_candidates / lines_read` exceeds `--max-plaintext-ratio`
   (default 25 %), the run stops with exit code `3` and a message that names no
   dataset content.

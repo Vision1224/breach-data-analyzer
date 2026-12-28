@@ -21,7 +21,7 @@ from enum import Enum
 from typing import BinaryIO, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from .errors import InputError
-from .privacy import classify_hash, count_non_hex, is_hex
+from .privacy import classify_hash, count_non_hex, is_hex, looks_like_plaintext_secret
 
 DEFAULT_MAX_LINE_BYTES = 4096
 DEFAULT_MAX_COUNT = 2**63 - 1
@@ -293,10 +293,13 @@ class StreamingParser:
             return None
 
         if len(fields) > 2:
-            self._reject(
-                MalformedReason.TOO_MANY_FIELDS,
-                f"expected at most 2 fields, found {len(fields)}",
-            )
+            if any(looks_like_plaintext_secret(field.strip()) for field in fields):
+                self._reject_plaintext("extra field looks like a plaintext secret")
+            else:
+                self._reject(
+                    MalformedReason.TOO_MANY_FIELDS,
+                    f"expected at most 2 fields, found {len(fields)}",
+                )
             return None
 
         normalised = self._validate_key(fields[0].strip())
@@ -325,7 +328,10 @@ class StreamingParser:
             self._reject(MalformedReason.NEGATIVE_COUNT, "frequency must be >= 0")
             return None
         if not _is_int(field):
-            self._reject(MalformedReason.NON_INTEGER_COUNT, "frequency is not an integer")
+            if looks_like_plaintext_secret(field):
+                self._reject_plaintext("non-numeric frequency field looks like a plaintext secret")
+            else:
+                self._reject(MalformedReason.NON_INTEGER_COUNT, "frequency is not an integer")
             return None
         value = int(field, 10)
         if value == 0:
@@ -345,11 +351,7 @@ class StreamingParser:
         if self.config.strict_hashes:
             if classify_hash(field) is None:
                 if count_non_hex(field) > 0:
-                    self.stats.plaintext_candidates += 1
-                    self._reject(
-                        MalformedReason.PLAINTEXT_SUSPECTED,
-                        "non-hexadecimal token rejected by privacy guard",
-                    )
+                    self._reject_plaintext("non-hexadecimal token rejected by privacy guard")
                 else:
                     self._reject(
                         MalformedReason.INVALID_HASH_LENGTH,
@@ -362,11 +364,7 @@ class StreamingParser:
             return normalised
 
         if not is_hex(field):
-            self.stats.plaintext_candidates += 1
-            self._reject(
-                MalformedReason.PLAINTEXT_SUSPECTED,
-                "non-hexadecimal token rejected by privacy guard",
-            )
+            self._reject_plaintext("non-hexadecimal token rejected by privacy guard")
             return None
         if len(field) < MIN_PERMISSIVE_HEX_LEN:
             self._reject(
@@ -378,6 +376,16 @@ class StreamingParser:
         if normalised != field:
             self.stats.uppercase_normalised += 1
         return normalised
+
+    def _reject_plaintext(self, detail: str) -> None:
+        """Count a plaintext candidate and reject the record.
+
+        Every plaintext-shaped field funnels through here so the ratio the guard
+        enforces stays a count of lines, not of fields. The rejected value is
+        never passed on: only *detail*, a fixed description, is retained.
+        """
+        self.stats.plaintext_candidates += 1
+        self._reject(MalformedReason.PLAINTEXT_SUSPECTED, detail)
 
     def _reject(self, reason: MalformedReason, detail: str) -> None:
         self.stats.malformed[reason.value] += 1
@@ -419,22 +427,30 @@ _FORMAT_ORDER = (
 
 
 def _scores_colon(line: str) -> bool:
-    parts = line.split(":")
-    return (
-        len(parts) == 2
-        and classify_hash(parts[0].strip()) is not None
-        and _is_int(parts[1].strip())
-    )
+    return _scores_pair(line.split(":"))
 
 
 def _scores_whitespace(line: str) -> bool:
-    parts = line.split()
-    return len(parts) == 2 and classify_hash(parts[0]) is not None and _is_int(parts[1])
+    return _scores_pair(line.split())
 
 
 def _scores_csv(line: str) -> bool:
-    parts = [part.strip() for part in line.split(",")]
-    return len(parts) == 2 and classify_hash(parts[0]) is not None and _is_int(parts[1])
+    return _scores_pair([part.strip() for part in line.split(",")])
+
+
+def _scores_pair(parts: Sequence[str]) -> bool:
+    """Credit a two-field line whose frequency is a number *or* a secret.
+
+    Crediting secret-shaped frequencies keeps format detection working for a
+    cracked list (``<digest><sep><password>``): without it every candidate format
+    scores zero, ``colon`` is assumed, and the guard never sees the password.
+    """
+    if len(parts) != 2:
+        return False
+    key, count = parts[0].strip(), parts[1].strip()
+    if classify_hash(key) is None:
+        return False
+    return _is_int(count) or looks_like_plaintext_secret(count)
 
 
 __all__ = [

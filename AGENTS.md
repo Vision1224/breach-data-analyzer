@@ -17,6 +17,10 @@ Hard scope limits (do not violate, do not weaken the tests that enforce them):
 * Non-hexadecimal tokens are never aggregation keys, in any mode. Do not
   reintroduce a flag that relaxes this: `privacy.plaintext_tokens_aggregated`
   is pinned to `false` and `tests/test_review_regressions.py` enforces it.
+* Every field is checked for plaintext, including the frequency. A cracked
+  list (`<digest>:<password>`) must stay `plaintext_suspected` and count
+  toward `--max-plaintext-ratio`; `tests/test_cracked_list_guard.py` enforces
+  it for the colon, tab, space and comma layouts.
 
 ## Layout
 
@@ -24,7 +28,7 @@ Hard scope limits (do not violate, do not weaken the tests that enforce them):
 src/breach_analyzer/   package (privacy, parsing, aggregator, stats, reporting,
                        schema, generator, memory, analysis, cli)
 src/breach_analyzer/schemas/report.schema.json   report contract
-tests/                 229 pytest tests (unit → CLI in-process → CLI subprocess →
+tests/                 312 pytest tests (unit → CLI in-process → CLI subprocess →
                        integration), 97 % combined coverage
 fixtures/              committed synthetic fixtures (regenerable)
 docs/                  usage, formats, memory model, report schema, architecture,

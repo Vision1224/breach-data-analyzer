@@ -24,11 +24,11 @@ harm. Its boundaries are enforced in code, not only in prose:
 | Boundary | How it is enforced |
 | --- | --- |
 | Synthetic data only | The bundled generator is the only supported source of input; every fixture is fabricated. |
-| No plaintext secrets | The parser accepts only well-formed hex digests. Non-hex tokens are counted and discarded, and never stored, logged or echoed. |
+| No plaintext secrets | The parser accepts only well-formed hex digests. Non-hex tokens are counted and discarded, and never stored, logged or echoed. A password sitting in the frequency field (`<digest>:<password>`, the shape of a cracked list) is caught the same way. |
 | No brute force | There is no wordlist, no digest resolver and no cracking helper anywhere in the package (asserted by a test). |
 | No external lookups | No networking module is imported by the package (asserted by a test); the privacy block of every report states `external_lookups_performed: 0`. |
 | No account identification | The toolkit only ever handles digests and integer counts. There is no identity, email or username field. |
-| No silent ingestion of real dumps | If more than `--max-plaintext-ratio` (default 25 %) of lines look like plaintext secrets, the run is **refused** with exit code `3`. |
+| No silent ingestion of real dumps | If more than `--max-plaintext-ratio` (default 25 %) of lines look like plaintext secrets, the run is **refused** with exit code `3`. Cracked lists (`<digest>:<password>`) and `email:password` combo lists both count toward that ratio. |
 
 See [docs/ethics.md](docs/ethics.md) and [SECURITY.md](SECURITY.md).
 
@@ -219,6 +219,15 @@ Every rejected line is classified with one of fourteen stable reason codes
 Counts are reported per file and in aggregate; up to `--issues-limit` individual
 records are retained with **line number and reason only** — never the content.
 Full table: [docs/formats.md](docs/formats.md).
+
+A cracked-password list puts the password where the frequency belongs
+(`<digest>:<password>`). Such a line is `plaintext_suspected`, not
+`non_integer_count`, so it counts toward `--max-plaintext-ratio`; the same
+applies to a password in an extra field (`<digest>:<password>:<extra>`) and to
+the tab, space and comma layouts. A field that is a broken number (`12a`, `1.5`,
+`0x10`) stays `non_integer_count`, a signed one (`-3`) stays `negative_count`,
+and an all-hexadecimal field is treated as digest-shaped material rather than a
+password.
 
 ## Architecture
 
