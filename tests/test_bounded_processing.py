@@ -1,8 +1,8 @@
-"""OH-14 bounded-processing verification for the external-merge aggregator.
+"""Bounded-processing verification for the external-merge aggregator.
 
 These tests use only *synthetic* hexadecimal fixtures built in-process from a
 seeded PRNG; nothing here reads or writes real credential material. They pin the
-four properties the OH-14 assignment verifies:
+four properties:
 
 1. external-merge bounds — the resident buffer and the number of concurrently
    open run files stay within their configured limits;
@@ -38,7 +38,7 @@ from breach_analyzer.reporting import render_json
 # --------------------------------------------------------------- fixtures
 def _hex_key(index: int) -> str:
     """Deterministic synthetic 64-character hexadecimal digest."""
-    return hashlib.sha256(f"oh14:{index}".encode("utf-8")).hexdigest()
+    return hashlib.sha256(f"bounded:{index}".encode("utf-8")).hexdigest()
 
 
 def _hex_pairs(unique: int, extra: int, seed: int) -> List[Tuple[str, int]]:
@@ -173,7 +173,7 @@ def test_run_files_carry_record_counts_and_stay_sorted_ascii(tmp_path: Path) -> 
     aggregator.extend(_hex_pairs(unique=50, extra=100, seed=9))
     list(aggregator.finish())
 
-    run_files = sorted(temp_dir.glob("run-*.tsv"))
+    run_files = sorted(temp_dir.glob("*.tsv"))
     assert run_files
     for run_file in run_files:
         keys = []

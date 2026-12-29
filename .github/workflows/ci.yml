@@ -57,6 +57,42 @@ jobs:
         if: matrix.python-version == '3.13'
         run: python scripts/demo.py
 
+  clean-install:
+    name: clean install and README commands
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+      - name: Install from the checkout into a new environment
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install .
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - name: README quickstart
+        run: |
+          mkdir "$RUNNER_TEMP/try" && cd "$RUNNER_TEMP/try"
+          breach-analyzer generate --out demo/output/dataset.txt \
+            --seed 20260101 --unique 25000 --observations 500000 \
+            --duplicate-rate 0.08 --malformed-rate 0.02 --plaintext-rate 0.005 \
+            --distribution lognormal
+          breach-analyzer analyze demo/output/dataset.txt \
+            --max-memory-keys 500 --report-dir demo/output/reports
+          breach-analyzer validate-report demo/output/reports/report.json
+      - name: Bad input gives a short error, not a traceback
+        run: |
+          set +e
+          breach-analyzer analyze no-such-file.txt 2> "$RUNNER_TEMP/err"
+          code=$?
+          set -e
+          test "$code" -eq 1
+          grep -q "input not found" "$RUNNER_TEMP/err"
+          ! grep -q Traceback "$RUNNER_TEMP/err"
+
   reproducibility:
     name: reproducibility
     runs-on: ubuntu-24.04

@@ -5,8 +5,10 @@ A dataset with ``U`` distinct keys normally needs ``O(U)`` memory to aggregate.
 ``max_unique_in_memory`` entries: once the cap is reached the buffer is sorted
 and spilled to a run file, and the final result comes from a k-way merge over
 the runs. Resident memory is ``O(max_unique_in_memory)`` for the buffer plus
-``O(number of spill runs)`` for the run-path list (bounded by ``U``/cap); the
-on-disk footprint is ``O(U)`` and is removed when the aggregator closes.
+``O(number of spill runs)`` for the run-path list. A key that comes back after a
+spill is written again, so for ``N`` source records the run count is bounded by
+``ceil(N / cap)`` and the on-disk footprint by ``O(N)``, not by ``U``. Run files
+are removed when the aggregator closes.
 
 Runs are sorted ``<key>\\t<total>\\t<records>`` text files: the third column is the
 number of source records that collapsed into the key, which lets the merge count
@@ -18,6 +20,7 @@ from __future__ import annotations
 
 import heapq
 import json
+import logging
 import os
 import re
 import shutil
@@ -109,6 +112,8 @@ class BoundedAggregator:
         self._runs: List[str] = []
         self._finished = False
         self._closed = False
+        #: Files close() tried and failed to remove (not counting files already gone).
+        self.cleanup_failures = 0
         self._reclaim_stale_runs()
         try:
             _write_private_file(
@@ -116,7 +121,7 @@ class BoundedAggregator:
                 json.dumps({"pid": os.getpid(), "token": self._run_token}),
             )
         except OSError:  # read-only directory: spills would fail loudly anyway
-            self._marker_path = ""
+            pass  # close() still removes a partly written marker
 
     # ------------------------------------------------------------------ ingest
     def add(self, key: str, count: int) -> None:
@@ -221,6 +226,11 @@ class BoundedAggregator:
                 written = self._write_run(path, self._merged(group))
                 self.stats.bytes_spilled += written
                 merged.append(path)
+                for used in group:
+                    # A file that cannot be removed now stays listed, so close()
+                    # tries again and reports it.
+                    if _remove(used):
+                        self._created.remove(used)
             self.stats.merge_rounds += 1
             runs = merged
         self._runs = runs
@@ -261,12 +271,24 @@ class BoundedAggregator:
         self._closed = True
         if self._owns_temp_dir:
             shutil.rmtree(self.temp_dir, ignore_errors=True)
+            if os.path.isdir(self.temp_dir):
+                try:
+                    self.cleanup_failures = sum(
+                        name.endswith(RUN_SUFFIX) for name in os.listdir(self.temp_dir)
+                    )
+                except OSError:
+                    self.cleanup_failures = 1
             return
         # Only this run's own files: another run may be spilling into the same
         # directory, and deleting its runs used to make it crash.
-        for path in list(self._created) + [self._marker_path]:
-            _remove(path)
+        for path in self._created:
+            if not _remove(path):
+                self.cleanup_failures += 1
         self._created.clear()
+        # The marker is what lets a later run reclaim leftovers, so it stays
+        # behind whenever something else does.
+        if not self.cleanup_failures:
+            _remove(self._marker_path)
 
     # ------------------------------------------------------------------ cleanup
     def _reclaim_stale_runs(self) -> None:
@@ -289,21 +311,40 @@ class BoundedAggregator:
                 token = name[len(OWNER_PREFIX) : -len(OWNER_SUFFIX)]
                 if token == self._run_token or _owner_is_alive(path):
                     continue
-                self._remove_token_files(token)
-                _remove(path)
-            elif LEGACY_RUN_RE.match(name):
+                if self._remove_token_files(token):
+                    _remove(path)
+                else:
+                    self._warn_left_behind()
+            elif LEGACY_RUN_RE.match(name) or (
+                name.startswith(OWNER_PREFIX) and name.endswith(".partial")
+            ):
                 try:
                     age = now - os.stat(path).st_mtime
                 except OSError:
                     continue
-                if age >= LEGACY_STALE_SECONDS:
-                    _remove(path)
+                if age >= LEGACY_STALE_SECONDS and not _remove(path):
+                    if name.endswith(RUN_SUFFIX):  # a partial marker holds no digests
+                        self._warn_left_behind()
 
-    def _remove_token_files(self, token: str) -> None:
+    def _warn_left_behind(self) -> None:
+        logging.getLogger(__name__).warning(
+            "spill files of an earlier run in %s could not be removed; "
+            "they hold full digests and counts, so delete them",
+            self.temp_dir,
+        )
+
+    def _remove_token_files(self, token: str) -> bool:
+        """Remove one dead run's files. False if any is still there."""
+        try:
+            names = sorted(os.listdir(self.temp_dir))
+        except OSError:
+            return False
+        removed = True
         for prefix in (RUN_PREFIX, MERGE_PREFIX):
-            for name in sorted(os.listdir(self.temp_dir)):
+            for name in names:
                 if name.startswith(f"{prefix}{token}-") and name.endswith(RUN_SUFFIX):
-                    _remove(os.path.join(self.temp_dir, name))
+                    removed = _remove(os.path.join(self.temp_dir, name)) and removed
+        return removed
 
     def _require_open(self) -> None:
         if self._closed:
@@ -356,8 +397,15 @@ def _open_private(path: str) -> IO[bytes]:
 
 
 def _write_private_file(path: str, text: str) -> None:
-    with _open_private(path) as handle:
-        handle.write(text.encode("utf-8"))
+    """Write *path* so that it is never visible half-written."""
+    partial = f"{path}.partial"
+    try:
+        with _open_private(partial) as handle:
+            handle.write(text.encode("utf-8"))
+        os.replace(partial, path)
+    except OSError:
+        _remove(partial)
+        raise
 
 
 def _owner_is_alive(marker: str) -> bool:
@@ -365,7 +413,11 @@ def _owner_is_alive(marker: str) -> bool:
     try:
         with open(marker, "r", encoding="utf-8") as handle:
             payload = json.load(handle)
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        return False
+    except OSError:  # not readable now (another user, I/O error): never touch it
+        return True
+    except (ValueError, RecursionError):  # corrupt: nobody's marker
         return False
     pid = payload.get("pid") if isinstance(payload, dict) else None
     if not isinstance(pid, int) or pid <= 0:
@@ -375,18 +427,22 @@ def _owner_is_alive(marker: str) -> bool:
         return True
     try:
         os.kill(pid, 0)
-    except ProcessLookupError:
+    except (ProcessLookupError, OverflowError):  # no such process id can exist
         return False
     except OSError:  # exists but owned by another user
         return True
     return True
 
 
-def _remove(path: str) -> None:
+def _remove(path: str) -> bool:
+    """Best-effort removal. False means the file is still there."""
     try:
         os.remove(path)
-    except OSError:  # best-effort cleanup: the file may already be gone
+    except FileNotFoundError:  # already gone
         pass
+    except OSError:
+        return False
+    return True
 
 
 def _read_run(path: str) -> Iterator[CountTriple]:

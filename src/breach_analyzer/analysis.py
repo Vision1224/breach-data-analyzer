@@ -8,7 +8,9 @@ schema.
 
 from __future__ import annotations
 
+import logging
 import os
+import sys
 import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Set, Tuple
@@ -93,6 +95,10 @@ class AnalysisOptions:
             raise ConfigurationError("max_plaintext_ratio must be within [0, 1]")
         if self.mask_visible < 0:
             raise ConfigurationError("mask_visible must be >= 0")
+        if self.issues_limit < 0:
+            raise ConfigurationError("issues_limit must be >= 0")
+        if self.temp_dir and os.path.exists(self.temp_dir) and not os.path.isdir(self.temp_dir):
+            raise ConfigurationError(f"temp dir is not a directory: {self.temp_dir}")
 
     def as_parameters(self) -> Dict[str, object]:
         return {
@@ -136,6 +142,13 @@ class FileReport:
         payload.update(self.stats.as_dict())
         payload["issues"] = self.issues
         return payload
+
+
+def _cleanup_message(aggregator: BoundedAggregator) -> str:
+    return (
+        f"{aggregator.cleanup_failures} spill file(s) in {aggregator.temp_dir} could not be "
+        "removed; they hold full digests and counts, so delete them"
+    )
 
 
 def analyze(options: AnalysisOptions) -> Dict[str, object]:
@@ -201,6 +214,9 @@ def analyze(options: AnalysisOptions) -> Dict[str, object]:
         aggregation_stats = aggregator.stats.as_dict()
     finally:
         aggregator.close()
+        if aggregator.cleanup_failures and sys.exc_info()[0] is not None:
+            # No report will be written, so this is the only place to say it.
+            logging.getLogger(__name__).warning(_cleanup_message(aggregator))
 
     elapsed = time.perf_counter() - started
     malformed_ratio = _ratio(totals.malformed_total, totals.lines_read)
@@ -227,6 +243,8 @@ def analyze(options: AnalysisOptions) -> Dict[str, object]:
     )
 
     warnings = _warnings(options, totals, aggregation, formats_seen)
+    if aggregator.cleanup_failures:
+        warnings.append(_cleanup_message(aggregator))
     privacy = _privacy_block(options, totals, files)
 
     return assemble_report(

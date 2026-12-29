@@ -30,8 +30,8 @@ Bump `schema_version` if the change is not purely additive.
 
 ## Conventions
 
-* Standard library only at runtime; `pytest` and `pytest-cov` are the only dev
-  dependencies.
+* Standard library only at runtime; `pytest`, `pytest-cov`, `ruff` and
+  `hypothesis` are the only dev dependencies.
 * Type hints on every public function; `from __future__ import annotations` for
   3.9 compatibility.
 * Docstrings explain *why* a function exists and any non-obvious invariant; they

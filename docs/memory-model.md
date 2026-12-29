@@ -33,7 +33,7 @@ finish():
 ```
 
 * Resident memory: `O(max_memory_keys)` entries of `(key, total, records)`.
-* Disk: one sorted text run per spill, `O(distinct keys)` total, deleted when the
+* Disk: one sorted text run per spill, `O(source records)` at worst, deleted when the
   aggregator closes. Each run's files carry a per-run token
   (`run-<pid>-<nonce>-000001.tsv`), so two processes can share `--temp-dir`
   without overwriting each other's spills.
@@ -43,8 +43,8 @@ finish():
 
 Run files and the directory this tool creates are private: mode `0600` for
 files, `0700` for directories. Each run also writes an `owner-<run>.json` marker
-naming its process; on start-up a run deletes the spill files of markers whose
-process is gone, so a `SIGKILL`ed run cannot leave digests behind forever. Files
+naming its process; on Linux and macOS a run tries on start-up to delete the
+spill files of markers whose process is gone in the same directory. Files
 from versions that predate the markers are only reclaimed once they are an hour
 old, because they carry no proof of ownership.
 
@@ -88,7 +88,8 @@ resident memory  =  O(max_memory_keys)  +  O(max_distinct_counts)
 ```
 
 The buffer, statistics and top-K terms do not depend on file size, line count or
-line length. The spill-run term is bounded by `distinct keys / max_memory_keys`;
+line length. The spill-run term is bounded by `ceil(source records / max_memory_keys)`, because
+a key that returns after a spill is written again;
 it is the list of run-file paths the merge still has to read, and it is the only
 term that grows with the dataset. Line length is bounded separately by
 `--max-line-bytes`, and the reader never holds more than one line plus the drain
@@ -102,15 +103,15 @@ CSV), 54 000 accepted records, 25 000 unique digests, 1 018 460 observations,
 
 | `--max-memory-keys` | Peak resident buffer | Spill runs | Merge rounds | Bytes spilled | Peak RSS |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 500 | 500 | 108 | 1 | 2.3 MB | 24.6 MiB |
+| 500 | 500 | 108 | 1 | 4.8 MB | 24.6 MiB |
 | 100 000 | 25 000 | 0 | 0 | 0 | 27.7 MiB |
 
 Identical in both runs: `unique_hashes` (25 000), `total_observations`
 (1 018 460) and the entire `frequency` block, including median, p95, Gini,
 entropy, HHI and the histogram.
 
-The 500-key run keeps 108 spill files open in a private temporary directory and
-merges them in two passes (32-way fan-in), yet still reports the same statistics
+The 500-key run writes 108 spill files to a private temporary directory and
+merges them in two passes, at most 32 at a time, yet still reports the same statistics
 as the run that holds every key in memory.
 
 Reproduce with:
@@ -127,7 +128,7 @@ For a dataset with `U` distinct digests and `N` records:
 | --- | --- |
 | Wall-clock time | `O(N)` parse + `O(U log U)` spill sort + `O(U log fan_in)` merge |
 | Resident memory | constant in `U` and `N` |
-| Disk (temporary) | `O(U)` bytes of run files, removed on completion |
+| Disk (temporary) | `O(N)` bytes of run files at worst, removed on completion |
 
 Choosing `--max-memory-keys` trades spill volume against resident memory: larger
 buffers mean fewer runs and less merge work; smaller buffers prove the bound on
@@ -135,8 +136,9 @@ modest hardware. A reasonable default for a laptop is 50 000 – 500 000 keys.
 
 ## Failure modes and limits
 
-* **Disk exhaustion**: spill runs need free space roughly equal to the run-file
-  encoding of all distinct digests (≈ 50 bytes per digest). A full disk raises an
+* **Disk exhaustion**: spill runs need free space of up to about twice the
+  run-file encoding of the records spilled (≈ 50 bytes per digest for each run it
+  appears in). A full disk raises an
   `OSError` and the run aborts with exit code `1`; run files are cleaned up by
   `close()` on the normal and error paths. `close()` is idempotent and tolerates a
   temp directory already removed by an external actor, so cleanup never masks the

@@ -305,7 +305,7 @@ def _validate_report(args: argparse.Namespace) -> int:
         else:
             with open(args.path, "r", encoding="utf-8") as handle:
                 payload = json.load(handle)
-    except json.JSONDecodeError as exc:
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         print(f"invalid report: {label} is not valid JSON ({exc})", file=sys.stderr)
         return EXIT_INVALID_REPORT
     validate_report(payload)

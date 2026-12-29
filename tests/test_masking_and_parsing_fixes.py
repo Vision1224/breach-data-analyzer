@@ -32,7 +32,7 @@ PASSWORD = "Summer2024!"
 
 
 def _digest(index: int, length: int = 40) -> str:
-    return hashlib.sha256(f"codex-review:{index}:{length}".encode()).hexdigest()[:length]
+    return hashlib.sha256(f"review:{index}:{length}".encode()).hexdigest()[:length]
 
 
 def _parse(payload: bytes, **config):

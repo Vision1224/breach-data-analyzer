@@ -1,6 +1,6 @@
-"""Regression tests for the independent review findings on OH-05.
+"""Regression tests for independent review findings.
 
-Finding A — non-hex tokens could become aggregation keys (OH04-class defect).
+Finding A — non-hex tokens could become aggregation keys.
 ``--no-strict-hashes`` combined with ``--allow-plaintext-aggregation`` let
 plaintext-shaped values be stored as dictionary keys, so they reached spill
 files on disk and were rendered (masked, but still partially disclosed) into
@@ -9,7 +9,7 @@ characters and tokens containing whitespace bypassed it entirely, so they were
 accepted as keys even without the opt-in flag. Both paths contradicted the
 documented guarantee that non-hex tokens are never stored.
 
-Finding B — CI did not meet EES #3 (immutable, bounded, least privilege).
+Finding B — CI was not immutable, bounded and least privilege.
 The workflow referenced mutable action tags, declared no job timeouts and
 exposed an extra manual dispatch trigger.
 
@@ -212,7 +212,7 @@ def test_ci_pins_the_runner_image() -> None:
     jobs_block = text.split("\njobs:", 1)[1]
     images = re.findall(r"^\s+runs-on:\s*(\S+)\s*$", jobs_block, re.MULTILINE)
     jobs = len(re.findall(r"^  [a-z][\w-]*:\s*$", jobs_block, re.MULTILINE))
-    assert len(images) == jobs == 3
+    assert len(images) == jobs == 4
     assert set(images) == {"ubuntu-24.04"}
 
 

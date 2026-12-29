@@ -113,7 +113,7 @@ AGGREGATION  (bounded memory, external merge)
   unique hashes ........................................................... 10
   total observations ...................................................... 90
   duplicate records ................................... 14 (58.33% of records)
-  observations per digest .................................................. 9
+  observations per digest ................................................ 9
   duplicate merge events .................................................. 14
   spill runs ............................................................... 0
   resident buffer cap .................................. 50,000 keys (peak 10)
@@ -146,7 +146,7 @@ PRIVACY
 `--max-memory-keys` caps the resident aggregation dictionary. When it fills, the
 buffer is sorted and written to a run file; the final result comes from a k-way
 merge of the runs. Resident memory is therefore `O(max-memory-keys)` while disk
-usage is `O(unique digests)` and is cleaned up automatically.
+usage is `O(source records)` at worst and is cleaned up automatically.
 
 Measured on the demo workload (2 files, 54 000 records, 25 000 unique digests,
 1 018 460 observations, 2.4 MB of input) on CPython 3.13 / Linux:
@@ -325,8 +325,8 @@ More detail: [docs/architecture.md](docs/architecture.md).
 ## Tests
 
 ```console
-$ python -m pytest            # 215 tests, ~3 s
-$ python -m pytest --cov=breach_analyzer --cov-report=term-missing   # 97 % combined
+$ python -m pytest            # the whole suite
+$ python -m pytest --cov=breach_analyzer --cov-report=term-missing
 ```
 
 Coverage of the suite:

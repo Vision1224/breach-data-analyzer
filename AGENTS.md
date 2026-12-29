@@ -41,15 +41,15 @@ Hard scope limits (do not violate, do not weaken the tests that enforce them):
 src/breach_analyzer/   package (privacy, parsing, aggregator, stats, reporting,
                        schema, generator, memory, analysis, cli)
 src/breach_analyzer/schemas/report.schema.json   report contract
-tests/                 395 pytest tests (unit → CLI in-process → CLI subprocess →
-                       integration), 97 % combined coverage
+tests/                 pytest suite (unit → CLI in-process → CLI subprocess →
+                       integration)
 fixtures/              committed synthetic fixtures (regenerable)
 docs/                  usage, formats, memory model, report schema, architecture,
                        ethics, examples/
 scripts/               make_fixtures.py, make_examples.py, demo.py
 ```
 
-## CI conventions (EES #3)
+## CI conventions
 
 `.github/workflows/ci.yml` must stay pinned and bounded: every `uses:` refers to
 a full 40-character commit SHA, each job declares `timeout-minutes`, checkout
@@ -84,7 +84,7 @@ $ PYTHONPATH=src python -m breach_analyzer analyze fixtures/small.txt --quiet
 
 ## Conventions
 
-* Standard library only at runtime; `pytest`/`pytest-cov` for dev.
+* Standard library only at runtime; `pytest`, `pytest-cov`, `ruff` and `hypothesis` for dev.
 * Type hints everywhere; docstrings explain intent, not mechanics.
 * Reason codes and report field names are public API — additive changes only
   without a schema bump.
