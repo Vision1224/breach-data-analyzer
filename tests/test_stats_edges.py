@@ -128,7 +128,7 @@ def test_exact_summary_for_single_count() -> None:
     assert accumulator.top_entries() == [(7, "only")]
 
 
-def test_exact_summary_for_empty_accumulator() -> None:
+def test_empty_accumulator_summary() -> None:
     assert StatsAccumulator(top_k=3).summary() == {
         "unique_hashes": 0,
         "total_observations": 0,
@@ -153,6 +153,41 @@ def test_exact_summary_for_empty_accumulator() -> None:
         "quantile_method": "none",
     }
     assert StatsAccumulator(top_k=3).top_entries() == []
+
+
+def test_empty_and_overflow_methods_return_none() -> None:
+    empty = StatsAccumulator()
+    assert empty.quantile(0.5) is None
+    assert empty.gini() is None
+    assert empty.entropy_bits() is None
+    assert empty.effective_unique() is None
+    assert empty.hhi() is None
+
+    overflow = _build(
+        [("a", 1), ("b", 2), ("c", 3)], max_distinct_counts=2
+    )
+    assert overflow.summary()["distribution_detail"] == "coarse"
+    assert overflow.quantile(0.5) is None
+    assert overflow.gini() is None
+    assert overflow.entropy_bits() is None
+    assert overflow.effective_unique() is None
+    assert overflow.hhi() is None
+
+
+def test_max_distinct_counts_one_is_accepted() -> None:
+    accumulator = _build([("a", 1)], max_distinct_counts=1)
+    assert accumulator.summary()["distribution_detail"] == "exact"
+    assert accumulator.summary()["distinct_count_values"] == 1
+    assert accumulator.quantile(0.5) == 1.0
+
+    accumulator.add("b", 1)
+    assert accumulator.summary()["distribution_detail"] == "exact"
+    assert accumulator.summary()["distinct_count_values"] == 1
+
+    accumulator.add("c", 2)
+    assert accumulator.summary()["distribution_detail"] == "coarse"
+    assert accumulator.summary()["distinct_count_values"] is None
+    assert accumulator.quantile(0.5) is None
 
 
 def test_exact_summary_when_distinct_count_table_overflows() -> None:
@@ -201,6 +236,20 @@ def test_exact_standard_deviation_for_large_close_counts() -> None:
     assert summary["coefficient_of_variation"] == 0.0
     assert summary["min_count"] == 1_000_000_000
     assert summary["max_count"] == 1_000_000_001
+
+
+def test_min_and_max_track_descending_counts() -> None:
+    accumulator = _build([("a", 4), ("b", 3), ("c", 2), ("d", 1)])
+    summary = accumulator.summary()
+    assert summary["min_count"] == 1
+    assert summary["max_count"] == 4
+    assert summary["mean_count"] == 2.5
+    assert summary["total_observations"] == 10
+
+
+def test_histogram_negative_total_returns_none() -> None:
+    histogram = _histogram([1])
+    assert histogram.quantile(-1, 0.5) is None
 
 
 def test_distinct_count_cap_boundary() -> None:
