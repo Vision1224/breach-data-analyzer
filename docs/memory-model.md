@@ -43,8 +43,8 @@ finish():
 
 Run files and the directory this tool creates are private: mode `0600` for
 files, `0700` for directories. Each run also writes an `owner-<run>.json` marker
-naming its process; on start-up a run deletes the spill files of markers whose
-process is gone, so a `SIGKILL`ed run cannot leave digests behind forever. Files
+naming its process; on Linux and macOS a run tries on start-up to delete the
+spill files of markers whose process is gone in the same directory. Files
 from versions that predate the markers are only reclaimed once they are an hour
 old, because they carry no proof of ownership.
 
@@ -136,8 +136,9 @@ modest hardware. A reasonable default for a laptop is 50 000 – 500 000 keys.
 
 ## Failure modes and limits
 
-* **Disk exhaustion**: spill runs need free space of up to about twice the run-file
-  encoding of the records spilled (≈ 50 bytes per digest per run it appears in). A full disk raises an
+* **Disk exhaustion**: spill runs need free space of up to about twice the
+  run-file encoding of the records spilled (≈ 50 bytes per digest for each run it
+  appears in). A full disk raises an
   `OSError` and the run aborts with exit code `1`; run files are cleaned up by
   `close()` on the normal and error paths. `close()` is idempotent and tolerates a
   temp directory already removed by an external actor, so cleanup never masks the

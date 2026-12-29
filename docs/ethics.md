@@ -37,9 +37,9 @@ breach-search service.
    generated datasets are git-ignored on purpose.
 4. **Keep spill files private.** Run files are created `0600` inside a `0700`
    directory, hold digests and counts only, and are deleted when the run closes.
-   Each run writes an `owner-<run>.json` marker naming its process, and the next
-   run removes spill files whose owning process is gone, so a hard kill does not
-   leave digests readable forever.
+   Each run writes an `owner-<run>.json` marker naming its process. On Linux and
+   macOS a later run using the same `--temp-dir` tries to remove spill files whose
+   owning process is gone; otherwise, delete them yourself after a hard kill.
 
 ## The privacy guard
 

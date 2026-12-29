@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import heapq
 import json
+import logging
 import os
 import re
 import shutil
@@ -312,6 +313,12 @@ class BoundedAggregator:
                     continue
                 if self._remove_token_files(token):
                     _remove(path)
+                else:
+                    logging.getLogger(__name__).warning(
+                        "spill files of an earlier run in %s could not be removed; "
+                        "they hold full digests and counts, so delete them",
+                        self.temp_dir,
+                    )
             elif LEGACY_RUN_RE.match(name):
                 try:
                     age = now - os.stat(path).st_mtime
@@ -380,8 +387,15 @@ def _open_private(path: str) -> IO[bytes]:
 
 
 def _write_private_file(path: str, text: str) -> None:
-    with _open_private(path) as handle:
-        handle.write(text.encode("utf-8"))
+    """Write *path* so that it is never visible half-written."""
+    partial = f"{path}.partial"
+    try:
+        with _open_private(partial) as handle:
+            handle.write(text.encode("utf-8"))
+        os.replace(partial, path)
+    except OSError:
+        _remove(partial)
+        raise
 
 
 def _owner_is_alive(marker: str) -> bool:
@@ -389,9 +403,11 @@ def _owner_is_alive(marker: str) -> bool:
     try:
         with open(marker, "r", encoding="utf-8") as handle:
             payload = json.load(handle)
-    except PermissionError:  # another user's run: never touch it
+    except FileNotFoundError:
+        return False
+    except OSError:  # not readable now (another user, I/O error): never touch it
         return True
-    except (OSError, ValueError):
+    except ValueError:
         return False
     pid = payload.get("pid") if isinstance(payload, dict) else None
     if not isinstance(pid, int) or pid <= 0:

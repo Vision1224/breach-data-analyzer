@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import errno
+import json
 import math
 import os
 import shutil
@@ -202,3 +204,62 @@ def test_a_marker_we_may_not_read_counts_as_alive(tmp_path, monkeypatch):
     monkeypatch.setattr("builtins.open", denied)
 
     assert aggregator_module._owner_is_alive(str(marker))
+
+
+def test_a_partly_failed_reclaim_keeps_the_marker(tmp_path, monkeypatch):
+    monkeypatch.setattr(aggregator_module, "_owner_is_alive", lambda path: False)
+    first = BoundedAggregator(max_unique_in_memory=1, temp_dir=str(tmp_path))
+    first.extend([("aa", 1), ("bb", 1)])
+    with monkeypatch.context() as patch:
+        _deny_removal(patch)
+        first.close()
+    stuck = sorted(_run_files(tmp_path))[0]
+    real_remove = os.remove
+
+    def remove(target, *args, **kwargs):
+        if str(target).endswith(stuck):
+            raise PermissionError(13, "Permission denied", str(target))
+        return real_remove(target, *args, **kwargs)
+
+    monkeypatch.setattr(os, "remove", remove)
+    BoundedAggregator(temp_dir=str(tmp_path)).close()
+
+    assert _run_files(tmp_path) == [stuck]
+    assert any(name.startswith("owner-") for name in os.listdir(tmp_path))
+
+
+@pytest.mark.parametrize("error", [errno.EMFILE, errno.EIO, errno.ESTALE])
+def test_a_marker_that_cannot_be_read_right_now_counts_as_alive(tmp_path, monkeypatch, error):
+    def failing(*args, **kwargs):
+        raise OSError(error, os.strerror(error))
+
+    monkeypatch.setattr("builtins.open", failing)
+
+    assert aggregator_module._owner_is_alive(str(tmp_path / "owner-x.json"))
+
+
+def test_the_marker_appears_only_when_complete(tmp_path, monkeypatch):
+    seen = []
+    real_replace = os.replace
+
+    def replace(source, target):
+        with open(source, encoding="utf-8") as handle:
+            seen.append((os.path.basename(target), json.load(handle)["pid"]))
+        real_replace(source, target)
+
+    monkeypatch.setattr(os, "replace", replace)
+    BoundedAggregator(temp_dir=str(tmp_path)).close()
+
+    assert seen and seen[0][0].startswith("owner-") and seen[0][1] == os.getpid()
+
+
+def test_a_failed_reclaim_is_logged(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(aggregator_module, "_owner_is_alive", lambda path: False)
+    first = BoundedAggregator(max_unique_in_memory=1, temp_dir=str(tmp_path))
+    first.extend([("aa", 1), ("bb", 1)])
+    _deny_removal(monkeypatch)
+    first.close()
+
+    BoundedAggregator(temp_dir=str(tmp_path)).close()
+
+    assert f"in {tmp_path} could not be removed" in caplog.text

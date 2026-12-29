@@ -18,7 +18,7 @@ therefore about **data handling** rather than remote attack surface.
 | No configuration stores plaintext | Non-hexadecimal tokens are rejected in strict and permissive modes alike; the `--allow-plaintext-aggregation` escape hatch of revision `29006cd` was removed after review, and `privacy.plaintext_tokens_aggregated` is pinned to `false`. |
 | No cracked-list bypass | A password in the frequency field (`<digest>:<password>`) or in an extra field is classified `plaintext_suspected` and counts toward the ratio; only the fixed reason detail is retained, never the value. `tests/test_cracked_list_guard.py` covers the colon, tab, space and comma layouts and greps every report and spill file for the placeholder passwords. |
 | No numeric-password bypass | An all-digit password (`<digest>:123456`) is a valid count line, so a file is refused when its count column looks like passwords: more than 25 % well-known PIN or date shapes of four to ten digits, or more than 40 % of records repeating one of at least two four- to ten-digit values on different digests. Digit length alone is never used, so large real counts and zero-padded counts run. Values are never echoed. `tests/test_review_round2_regressions.py` and `tests/test_review_round3_regressions.py` cover refusal, the accepted real-looking cases and the generator's own output. |
-| Private spill files | Run files are created `0600` inside a `0700` directory. Each run writes an `owner-<run>.json` marker with its process id, and a later run reclaims the files of markers whose process is gone, so a hard kill does not leave digests readable forever. |
+| Private spill files | Run files are created `0600` inside a `0700` directory. Each run writes an `owner-<run>.json` marker with its process id, and on Linux and macOS a later run using the same `--temp-dir` tries to reclaim the files of markers whose process is gone. After a hard kill, check that directory yourself if it matters. |
 | Escaped report text | File names are escaped in JSON (`<`, `>`, `&` as JSON escapes), in Markdown (entity-escaped inside a code span whose fence outruns any backtick, with pipes escaped for the table) and in the text report (control characters written as `\xNN`). A file name cannot inject HTML or forge a table row. |
 | Bounded resource use | Line length, resident keys, statistics tables and top-K are all capped. |
 | No secrets in the repository | No credentials, tokens or dataset artifacts are committed; `demo/output/` is git-ignored. |
@@ -41,8 +41,10 @@ therefore about **data handling** rather than remote attack surface.
   `warnings`; the counts are then analysed as data.
 * Spill run files are written in plain text to a temporary directory. They are
   created `0600` in a `0700` directory, contain digests and counts only, and are
-  removed when the aggregator closes or, after a `SIGKILL`, by the next run that
-  finds their owner marker dead. Use `--temp-dir` on an encrypted volume if the
+  removed when the aggregator closes. After a `SIGKILL` they stay until a later
+  run on Linux or macOS, using the same `--temp-dir`, reclaims them; a run killed
+  while the private default directory was in use, or on another system, needs
+  manual deletion. Use `--temp-dir` on an encrypted volume if the
   digests themselves are sensitive.
 * Reports contain statistics about the dataset. Treat them as sensitive if the
   dataset itself is sensitive, even when digests are masked.
