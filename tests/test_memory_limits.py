@@ -17,15 +17,14 @@ if str(Path("src")) not in sys.path:
 
 import pytest
 
-from breach_analyzer.memory import format_bytes, peak_rss_bytes, current_rss_bytes
 from breach_analyzer.errors import (
     BreachAnalyzerError,
     ConfigurationError,
     InputError,
-    UnsafeInputError,
     ReportValidationError,
+    UnsafeInputError,
 )
-
+from breach_analyzer.memory import current_rss_bytes, format_bytes, peak_rss_bytes
 
 # ---------------------------------------------------------------------------
 # format_bytes() boundary tests
@@ -178,7 +177,10 @@ if __name__ == "__main__":  # pragma: no cover
         ("unsafe_error_code", lambda: UnsafeInputError.code == "unsafe_input"),
         ("report_error_code", lambda: ReportValidationError.code == "report_invalid"),
         ("report_violations_default", lambda: ReportValidationError("bad").violations == []),
-        ("report_violations_provided", lambda: ReportValidationError("bad", ["x"]).violations == ["x"]),
+        (
+            "report_violations_provided",
+            lambda: ReportValidationError("bad", ["x"]).violations == ["x"],
+        ),
     ]
 
     for name, fn in checks:
