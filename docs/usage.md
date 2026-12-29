@@ -42,7 +42,7 @@ reports machine independent.
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `--input-format` | `auto` | `auto`, `colon`, `whitespace`, `csv` or `plain`. `auto` samples up to 20 non-empty lines per file. |
+| `--input-format` | `auto` | `auto`, `colon`, `whitespace`, `csv` or `plain`. `auto` samples up to 20 usable lines (non-blank, decodable, within the line bound and without NUL bytes) per file. |
 | `--max-line-bytes` | `4096` | Hard bound. Longer lines are rejected as `line_too_long` and the remainder is drained without buffering. |
 | `--max-count` | `9223372036854775807` | Largest accepted frequency; larger values are rejected as `count_too_large`. |
 | `--csv-header` | off | Skip the first data line of a CSV input when it is not a record. |
@@ -68,7 +68,7 @@ reports machine independent.
 | `--report-dir DIR` | – | Write `report.json`, `report.txt` and `report.md` into `DIR` (created if needed). |
 | `--top-k` | `10` | How many of the most frequent digests to list. |
 | `--include-full-hashes` | off | Emit complete digests instead of masked prefixes. |
-| `--mask-visible` | `6` | Characters kept visible before the ellipsis when masking. |
+| `--mask-visible` | `6` | Characters kept visible before the ellipsis when masking. Capped at half the digest length when digests are masked. |
 | `--deterministic` | off | Omit `generated_at`, `duration_seconds`, `peak_rss_bytes` and runtime details so two runs on the same inputs are byte-identical. |
 | `--quiet` | off | Suppress the stderr scope banner and the "wrote …" notice. Threshold warnings are always printed. |
 
@@ -86,7 +86,7 @@ reports machine independent.
 breach-analyzer generate --out FILE [options]
 ```
 
-Writes a synthetic dataset and prints a JSON summary (`lines`, `records`,
+Writes a synthetic dataset and prints a JSON summary (`path`, `lines`, `records`,
 `malformed`, `observations`, `unique`, `sha256`, `parameters`) to stdout.
 
 | Option | Default | Description |
@@ -101,9 +101,9 @@ Writes a synthetic dataset and prints a JSON summary (`lines`, `records`,
 | `--malformed-rate` | `0.02` | Malformed lines, as a share of `--unique`. |
 | `--plaintext-rate` | `0.01` | Fabricated password-shaped decoys, as a share of `--unique`. |
 | `--uppercase-rate` | `0.0` | Share of digests emitted in upper case. |
-| `--input-format` | `colon` | Layout of the emitted records. |
+| `--input-format` | `colon` | Layout of the emitted records: `colon`, `whitespace`, `csv` or `plain`. |
 | `--csv-header` | off | Emit a `hash,count` header row (CSV only). |
-| `--quiet` | off | Suppress the stderr banner and summary line. |
+| `--quiet` | off | Suppress the stderr banner and the "wrote …" notice. The JSON summary is always printed. |
 
 Every emitted value is fabricated. The "plaintext" decoys are placeholders such
 as `NotARealPassword!1`; they exist to exercise the privacy guard.
