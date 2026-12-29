@@ -35,5 +35,5 @@ First release.
 
 * A truncated or corrupt gzip input is reported as an input error.
 * If spill files cannot be removed, the report warnings give their number and
-  directory without replacing the analysis result, and a later run using the
-  same `--temp-dir` reclaims them.
+  directory without replacing the analysis result. On Linux and macOS a later
+  run using the same `--temp-dir` tries to reclaim them.

@@ -110,8 +110,8 @@ Identical in both runs: `unique_hashes` (25 000), `total_observations`
 (1 018 460) and the entire `frequency` block, including median, p95, Gini,
 entropy, HHI and the histogram.
 
-The 500-key run keeps 108 spill files open in a private temporary directory and
-merges them in two passes (32-way fan-in), yet still reports the same statistics
+The 500-key run writes 108 spill files to a private temporary directory and
+merges them, at most 32 at a time, in two passes (32-way fan-in), yet still reports the same statistics
 as the run that holds every key in memory.
 
 Reproduce with:
@@ -136,7 +136,7 @@ modest hardware. A reasonable default for a laptop is 50 000 – 500 000 keys.
 
 ## Failure modes and limits
 
-* **Disk exhaustion**: spill runs need free space roughly equal to the run-file
+* **Disk exhaustion**: spill runs need free space of up to about twice the run-file
   encoding of the records spilled (≈ 50 bytes per digest per run it appears in). A full disk raises an
   `OSError` and the run aborts with exit code `1`; run files are cleaned up by
   `close()` on the normal and error paths. `close()` is idempotent and tolerates a

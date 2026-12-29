@@ -175,3 +175,30 @@ def test_a_binary_file_is_an_invalid_report(tmp_path, capsys):
 
     assert main(["validate-report", str(path)]) == 4
     assert "not valid JSON" in capsys.readouterr().err
+
+
+def test_a_failed_reclaim_keeps_the_marker_for_the_next_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(aggregator_module, "_owner_is_alive", lambda path: False)
+    first = BoundedAggregator(max_unique_in_memory=1, temp_dir=str(tmp_path))
+    first.extend([("aa", 1), ("bb", 1)])
+    with monkeypatch.context() as patch:
+        _deny_removal(patch)
+        first.close()
+        BoundedAggregator(temp_dir=str(tmp_path)).close()
+    assert len(_run_files(tmp_path)) == 2
+
+    BoundedAggregator(temp_dir=str(tmp_path)).close()
+
+    assert os.listdir(tmp_path) == []
+
+
+def test_a_marker_we_may_not_read_counts_as_alive(tmp_path, monkeypatch):
+    marker = tmp_path / "owner-x.json"
+    marker.write_text("{}")
+
+    def denied(*args, **kwargs):
+        raise PermissionError(13, "Permission denied", str(marker))
+
+    monkeypatch.setattr("builtins.open", denied)
+
+    assert aggregator_module._owner_is_alive(str(marker))

@@ -310,8 +310,8 @@ class BoundedAggregator:
                 token = name[len(OWNER_PREFIX) : -len(OWNER_SUFFIX)]
                 if token == self._run_token or _owner_is_alive(path):
                     continue
-                self._remove_token_files(token)
-                _remove(path)
+                if self._remove_token_files(token):
+                    _remove(path)
             elif LEGACY_RUN_RE.match(name):
                 try:
                     age = now - os.stat(path).st_mtime
@@ -320,11 +320,14 @@ class BoundedAggregator:
                 if age >= LEGACY_STALE_SECONDS:
                     _remove(path)
 
-    def _remove_token_files(self, token: str) -> None:
+    def _remove_token_files(self, token: str) -> bool:
+        """Remove one dead run's files. False if any is still there."""
+        removed = True
         for prefix in (RUN_PREFIX, MERGE_PREFIX):
             for name in sorted(os.listdir(self.temp_dir)):
                 if name.startswith(f"{prefix}{token}-") and name.endswith(RUN_SUFFIX):
-                    _remove(os.path.join(self.temp_dir, name))
+                    removed = _remove(os.path.join(self.temp_dir, name)) and removed
+        return removed
 
     def _require_open(self) -> None:
         if self._closed:
@@ -386,6 +389,8 @@ def _owner_is_alive(marker: str) -> bool:
     try:
         with open(marker, "r", encoding="utf-8") as handle:
             payload = json.load(handle)
+    except PermissionError:  # another user's run: never touch it
+        return True
     except (OSError, ValueError):
         return False
     pid = payload.get("pid") if isinstance(payload, dict) else None
