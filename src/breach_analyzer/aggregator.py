@@ -5,8 +5,10 @@ A dataset with ``U`` distinct keys normally needs ``O(U)`` memory to aggregate.
 ``max_unique_in_memory`` entries: once the cap is reached the buffer is sorted
 and spilled to a run file, and the final result comes from a k-way merge over
 the runs. Resident memory is ``O(max_unique_in_memory)`` for the buffer plus
-``O(number of spill runs)`` for the run-path list (bounded by ``U``/cap); the
-on-disk footprint is ``O(U)`` and is removed when the aggregator closes.
+``O(number of spill runs)`` for the run-path list. A key that comes back after a
+spill is written again, so for ``N`` source records the run count is bounded by
+``ceil(N / cap)`` and the on-disk footprint by ``O(N)``, not by ``U``. Run files
+are removed when the aggregator closes.
 
 Runs are sorted ``<key>\\t<total>\\t<records>`` text files: the third column is the
 number of source records that collapsed into the key, which lets the merge count
@@ -109,6 +111,8 @@ class BoundedAggregator:
         self._runs: List[str] = []
         self._finished = False
         self._closed = False
+        #: Files close() tried and failed to remove (not counting files already gone).
+        self.cleanup_failures = 0
         self._reclaim_stale_runs()
         try:
             _write_private_file(
@@ -261,11 +265,17 @@ class BoundedAggregator:
         self._closed = True
         if self._owns_temp_dir:
             shutil.rmtree(self.temp_dir, ignore_errors=True)
+            if os.path.isdir(self.temp_dir):
+                try:
+                    self.cleanup_failures = len(os.listdir(self.temp_dir))
+                except OSError:
+                    self.cleanup_failures = 1
             return
         # Only this run's own files: another run may be spilling into the same
         # directory, and deleting its runs used to make it crash.
         for path in list(self._created) + [self._marker_path]:
-            _remove(path)
+            if not _remove(path):
+                self.cleanup_failures += 1
         self._created.clear()
 
     # ------------------------------------------------------------------ cleanup
@@ -382,11 +392,15 @@ def _owner_is_alive(marker: str) -> bool:
     return True
 
 
-def _remove(path: str) -> None:
+def _remove(path: str) -> bool:
+    """Best-effort removal. False means the file is still there."""
     try:
         os.remove(path)
-    except OSError:  # best-effort cleanup: the file may already be gone
+    except FileNotFoundError:  # already gone
         pass
+    except OSError:
+        return False
+    return True
 
 
 def _read_run(path: str) -> Iterator[CountTriple]:

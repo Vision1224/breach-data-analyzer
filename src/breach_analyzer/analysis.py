@@ -227,6 +227,11 @@ def analyze(options: AnalysisOptions) -> Dict[str, object]:
     )
 
     warnings = _warnings(options, totals, aggregation, formats_seen)
+    if aggregator.cleanup_failures:
+        warnings.append(
+            f"{aggregator.cleanup_failures} spill file(s) could not be removed; they hold "
+            "full digests and counts, so delete them from the temporary directory"
+        )
     privacy = _privacy_block(options, totals, files)
 
     return assemble_report(
