@@ -6,7 +6,7 @@ from typing import List, Tuple
 
 import pytest
 
-from breach_analyzer.stats import LogHistogram, StatsAccumulator
+from breach_analyzer.stats import LogHistogram, StatsAccumulator, _TopEntry
 
 
 def _build(
@@ -294,6 +294,36 @@ def test_top_k_ties_share_and_zero_k() -> None:
     assert empty_top.summary()["top_k_share"] is None
 
 
+def test_top_entry_equal_entries_are_not_less_than_each_other() -> None:
+    left = _TopEntry(5, "a")
+    right = _TopEntry(5, "a")
+    assert (left < right) is False
+    assert (right < left) is False
+
+
+def test_max_count_is_not_rewritten_for_equal_count() -> None:
+    class TrackingAccumulator(StatsAccumulator):
+        def __init__(self) -> None:
+            self.max_count_writes = 0
+            super().__init__()
+
+        @property
+        def max_count(self) -> int:
+            return self._max_count
+
+        @max_count.setter
+        def max_count(self, value: int) -> None:
+            self.max_count_writes += 1
+            self._max_count = value
+
+    accumulator = TrackingAccumulator()
+    accumulator.add("a", 5)
+    assert accumulator.max_count_writes == 2
+    accumulator.add("b", 5)
+    assert accumulator.max_count == 5
+    assert accumulator.max_count_writes == 2
+
+
 def test_histogram_bounds_exact() -> None:
     assert LogHistogram.bounds(0) == (1, 1)
     assert LogHistogram.bounds(1) == (2, 2)
@@ -301,6 +331,24 @@ def test_histogram_bounds_exact() -> None:
     assert LogHistogram.bounds(3) == (4, 7)
     assert LogHistogram.bounds(4) == (8, 15)
     assert LogHistogram.bounds(63) == (2**62, 2**63 - 1)
+
+
+def test_histogram_index_uses_strict_less_than_at_boundary() -> None:
+    class BoundaryProbe:
+        def __lt__(self, other: object) -> bool:
+            return False
+
+        def __le__(self, other: object) -> bool:
+            return True
+
+        def bit_length(self) -> int:
+            return 31
+
+        def __sub__(self, other: object) -> int:
+            return 99
+
+    # The exact bucket cutover must use ``<``, not ``<=``.
+    assert LogHistogram._index(BoundaryProbe()) == 31
 
 
 def test_histogram_buckets_are_exact() -> None:
@@ -360,9 +408,14 @@ def test_histogram_empty_and_zero_key_quantiles() -> None:
 
 
 def test_invalid_arguments() -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as top_k_error:
         StatsAccumulator(top_k=-1)
-    with pytest.raises(ValueError):
+    assert str(top_k_error.value) == "top_k must be >= 0"
+
+    with pytest.raises(ValueError) as max_distinct_error:
         StatsAccumulator(max_distinct_counts=0)
-    with pytest.raises(ValueError):
+    assert str(max_distinct_error.value) == "max_distinct_counts must be >= 1"
+
+    with pytest.raises(ValueError) as count_error:
         StatsAccumulator().add("a", 0)
+    assert str(count_error.value) == "count must be >= 1"
