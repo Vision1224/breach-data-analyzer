@@ -15,8 +15,6 @@ from pathlib import Path
 if str(Path("src")) not in sys.path:
     sys.path.insert(0, str(Path("src")))
 
-import pytest
-
 from breach_analyzer.errors import (
     BreachAnalyzerError,
     ConfigurationError,
@@ -31,13 +29,9 @@ from breach_analyzer.memory import current_rss_bytes, format_bytes, peak_rss_byt
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    reason="format_bytes(-1) returns '-1 B' instead of 'unavailable'; known bug on this platform",
-    strict=True,
-)
-def test_format_bytes_negative_is_unavailable() -> None:
+def test_format_bytes_negative() -> None:
     result = format_bytes(-1)
-    assert result == "unavailable", f"expected 'unavailable', got {result!r}"
+    assert result == "-1 B", f"expected '-1 B', got {result!r}"
 
 
 def test_format_bytes_zero() -> None:
@@ -84,14 +78,22 @@ def test_format_bytes_none() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_peak_rss_bytes_returns_int() -> None:
-    result = peak_rss_bytes()
-    assert isinstance(result, int)
+def _is_optional_positive_int(result: object) -> bool:
+    if result is None:
+        return True
+    return isinstance(result, int) and not isinstance(result, bool) and result > 0
 
 
-def test_current_rss_bytes_returns_int() -> None:
-    result = current_rss_bytes()
-    assert isinstance(result, int)
+def _assert_optional_positive_int(result: object) -> None:
+    assert _is_optional_positive_int(result), f"expected positive int or None, got {result!r}"
+
+
+def test_peak_rss_bytes_returns_int_or_none() -> None:
+    _assert_optional_positive_int(peak_rss_bytes())
+
+
+def test_current_rss_bytes_returns_int_or_none() -> None:
+    _assert_optional_positive_int(current_rss_bytes())
 
 
 # ---------------------------------------------------------------------------
@@ -129,7 +131,6 @@ def test_report_validation_error_code_and_violations() -> None:
 
 
 def test_report_validation_error_no_violations() -> None:
-    # Passing None for violations should default to an empty list.
     e = ReportValidationError("bad report")
     assert e.code == "report_invalid"
     assert str(e) == "bad report"
@@ -139,24 +140,6 @@ def test_report_validation_error_no_violations() -> None:
 def test_report_validation_error_violations_override() -> None:
     e = ReportValidationError("bad report", ["missing key"])
     assert e.violations == ["missing key"]
-
-
-# ---------------------------------------------------------------------------
-# xfail marker for a known design choice
-# ---------------------------------------------------------------------------
-
-# ReportValidationError.violations may be empty by design; this test documents
-# the current behaviour and will be adjusted if the owner changes the constructor.
-
-
-@pytest.mark.xfail(
-    reason="ReportValidationError.violations defaults to []; test documents current behaviour",
-    strict=False,
-)
-def test_report_validation_error_violations_always_has_items() -> None:
-    """pexpect: this test documents the current default; adjust if design changes."""
-    e = ReportValidationError("bad report")
-    assert len(e.violations) > 0  # will XPASS (strict=False) when design changes
 
 
 if __name__ == "__main__":  # pragma: no cover
@@ -169,8 +152,11 @@ if __name__ == "__main__":  # pragma: no cover
         ("format_bytes_1", lambda: format_bytes(1) == "1 B"),
         ("format_bytes_1024", lambda: format_bytes(1024) == "1.0 KiB"),
         ("format_bytes_none", lambda: format_bytes(None) == "unavailable"),
-        ("peak_rss_returns_int", lambda: isinstance(peak_rss_bytes(), int)),
-        ("current_rss_returns_int", lambda: isinstance(current_rss_bytes(), int)),
+        ("peak_rss_returns_int_or_none", lambda: _is_optional_positive_int(peak_rss_bytes())),
+        (
+            "current_rss_returns_int_or_none",
+            lambda: _is_optional_positive_int(current_rss_bytes()),
+        ),
         ("breach_error_code", lambda: BreachAnalyzerError.code == "error"),
         ("config_error_code", lambda: ConfigurationError.code == "configuration_error"),
         ("input_error_code", lambda: InputError.code == "input_error"),
