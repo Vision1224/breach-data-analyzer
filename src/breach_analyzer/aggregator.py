@@ -323,7 +323,8 @@ class BoundedAggregator:
                 except OSError:
                     continue
                 if age >= LEGACY_STALE_SECONDS and not _remove(path):
-                    self._warn_left_behind()
+                    if name.endswith(RUN_SUFFIX):  # a partial marker holds no digests
+                        self._warn_left_behind()
 
     def _warn_left_behind(self) -> None:
         logging.getLogger(__name__).warning(
