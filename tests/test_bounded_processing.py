@@ -173,7 +173,7 @@ def test_run_files_carry_record_counts_and_stay_sorted_ascii(tmp_path: Path) -> 
     aggregator.extend(_hex_pairs(unique=50, extra=100, seed=9))
     list(aggregator.finish())
 
-    run_files = sorted(temp_dir.glob("run-*.tsv"))
+    run_files = sorted(temp_dir.glob("*.tsv"))
     assert run_files
     for run_file in run_files:
         keys = []

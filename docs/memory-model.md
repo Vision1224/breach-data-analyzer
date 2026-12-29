@@ -103,7 +103,7 @@ CSV), 54 000 accepted records, 25 000 unique digests, 1 018 460 observations,
 
 | `--max-memory-keys` | Peak resident buffer | Spill runs | Merge rounds | Bytes spilled | Peak RSS |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 500 | 500 | 108 | 1 | 2.3 MB | 24.6 MiB |
+| 500 | 500 | 108 | 1 | 4.8 MB | 24.6 MiB |
 | 100 000 | 25 000 | 0 | 0 | 0 | 27.7 MiB |
 
 Identical in both runs: `unique_hashes` (25 000), `total_observations`

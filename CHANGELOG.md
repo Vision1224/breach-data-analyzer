@@ -34,5 +34,6 @@ First release.
 ### Reliability
 
 * A truncated or corrupt gzip input is reported as an input error.
-* Spill files that cannot be removed are named in the report warnings, without
-  replacing the analysis result.
+* If spill files cannot be removed, the report warnings give their number and
+  directory without replacing the analysis result, and a later run using the
+  same `--temp-dir` reclaims them.

@@ -120,7 +120,7 @@ class BoundedAggregator:
                 json.dumps({"pid": os.getpid(), "token": self._run_token}),
             )
         except OSError:  # read-only directory: spills would fail loudly anyway
-            self._marker_path = ""
+            pass  # close() still removes a partly written marker
 
     # ------------------------------------------------------------------ ingest
     def add(self, key: str, count: int) -> None:
@@ -225,6 +225,11 @@ class BoundedAggregator:
                 written = self._write_run(path, self._merged(group))
                 self.stats.bytes_spilled += written
                 merged.append(path)
+                for used in group:
+                    # A file that cannot be removed now stays listed, so close()
+                    # tries again and reports it.
+                    if _remove(used):
+                        self._created.remove(used)
             self.stats.merge_rounds += 1
             runs = merged
         self._runs = runs
@@ -267,16 +272,22 @@ class BoundedAggregator:
             shutil.rmtree(self.temp_dir, ignore_errors=True)
             if os.path.isdir(self.temp_dir):
                 try:
-                    self.cleanup_failures = len(os.listdir(self.temp_dir))
+                    self.cleanup_failures = sum(
+                        name.endswith(RUN_SUFFIX) for name in os.listdir(self.temp_dir)
+                    )
                 except OSError:
                     self.cleanup_failures = 1
             return
         # Only this run's own files: another run may be spilling into the same
         # directory, and deleting its runs used to make it crash.
-        for path in list(self._created) + [self._marker_path]:
+        for path in self._created:
             if not _remove(path):
                 self.cleanup_failures += 1
         self._created.clear()
+        # The marker is what lets a later run reclaim leftovers, so it stays
+        # behind whenever something else does.
+        if not self.cleanup_failures:
+            _remove(self._marker_path)
 
     # ------------------------------------------------------------------ cleanup
     def _reclaim_stale_runs(self) -> None:
