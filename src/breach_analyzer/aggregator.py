@@ -314,24 +314,33 @@ class BoundedAggregator:
                 if self._remove_token_files(token):
                     _remove(path)
                 else:
-                    logging.getLogger(__name__).warning(
-                        "spill files of an earlier run in %s could not be removed; "
-                        "they hold full digests and counts, so delete them",
-                        self.temp_dir,
-                    )
-            elif LEGACY_RUN_RE.match(name):
+                    self._warn_left_behind()
+            elif LEGACY_RUN_RE.match(name) or (
+                name.startswith(OWNER_PREFIX) and name.endswith(".partial")
+            ):
                 try:
                     age = now - os.stat(path).st_mtime
                 except OSError:
                     continue
-                if age >= LEGACY_STALE_SECONDS:
-                    _remove(path)
+                if age >= LEGACY_STALE_SECONDS and not _remove(path):
+                    self._warn_left_behind()
+
+    def _warn_left_behind(self) -> None:
+        logging.getLogger(__name__).warning(
+            "spill files of an earlier run in %s could not be removed; "
+            "they hold full digests and counts, so delete them",
+            self.temp_dir,
+        )
 
     def _remove_token_files(self, token: str) -> bool:
         """Remove one dead run's files. False if any is still there."""
+        try:
+            names = sorted(os.listdir(self.temp_dir))
+        except OSError:
+            return False
         removed = True
         for prefix in (RUN_PREFIX, MERGE_PREFIX):
-            for name in sorted(os.listdir(self.temp_dir)):
+            for name in names:
                 if name.startswith(f"{prefix}{token}-") and name.endswith(RUN_SUFFIX):
                     removed = _remove(os.path.join(self.temp_dir, name)) and removed
         return removed
@@ -407,7 +416,7 @@ def _owner_is_alive(marker: str) -> bool:
         return False
     except OSError:  # not readable now (another user, I/O error): never touch it
         return True
-    except ValueError:
+    except (ValueError, RecursionError):  # corrupt: nobody's marker
         return False
     pid = payload.get("pid") if isinstance(payload, dict) else None
     if not isinstance(pid, int) or pid <= 0:
@@ -417,7 +426,7 @@ def _owner_is_alive(marker: str) -> bool:
         return True
     try:
         os.kill(pid, 0)
-    except ProcessLookupError:
+    except (ProcessLookupError, OverflowError):  # no such process id can exist
         return False
     except OSError:  # exists but owned by another user
         return True

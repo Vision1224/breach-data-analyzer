@@ -263,3 +263,54 @@ def test_a_failed_reclaim_is_logged(tmp_path, monkeypatch, caplog):
     BoundedAggregator(temp_dir=str(tmp_path)).close()
 
     assert f"in {tmp_path} could not be removed" in caplog.text
+
+
+@pytest.mark.parametrize("content", ['{"pid":99999999999999999999}', "[" * 100_000])
+def test_a_corrupt_marker_does_not_stop_later_runs(tmp_path, content):
+    (tmp_path / "owner-bad.json").write_text(content)
+
+    BoundedAggregator(temp_dir=str(tmp_path)).close()
+
+    assert os.listdir(tmp_path) == []
+
+
+def test_a_half_written_marker_of_a_dead_run_is_removed(tmp_path, monkeypatch):
+    stray = tmp_path / "owner-99-abc.json.partial"
+    stray.write_text("")
+    os.utime(stray, (0, 0))
+    fresh = tmp_path / "owner-98-abc.json.partial"
+    fresh.write_text("")
+
+    BoundedAggregator(temp_dir=str(tmp_path)).close()
+
+    assert os.listdir(tmp_path) == [fresh.name]
+
+
+def test_an_unremovable_legacy_file_is_logged(tmp_path, monkeypatch, caplog):
+    legacy = tmp_path / "run-000001.tsv"
+    legacy.write_text("aa\t1\t1\n")
+    os.utime(legacy, (0, 0))
+    _deny_removal(monkeypatch)
+
+    BoundedAggregator(temp_dir=str(tmp_path)).close()
+
+    assert f"in {tmp_path} could not be removed" in caplog.text
+
+
+def test_a_listing_failure_during_reclaim_does_not_stop_the_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(aggregator_module, "_owner_is_alive", lambda path: False)
+    (tmp_path / "owner-dead.json").write_text("{}")
+    real_listdir = os.listdir
+    calls = []
+
+    def listdir(path):
+        calls.append(path)
+        if len(calls) > 1:
+            raise PermissionError(13, "Permission denied")
+        return real_listdir(path)
+
+    monkeypatch.setattr(os, "listdir", listdir)
+
+    BoundedAggregator(temp_dir=str(tmp_path)).close()
+
+    assert (tmp_path / "owner-dead.json").exists()
