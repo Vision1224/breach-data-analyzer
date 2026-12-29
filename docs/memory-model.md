@@ -111,7 +111,7 @@ Identical in both runs: `unique_hashes` (25 000), `total_observations`
 entropy, HHI and the histogram.
 
 The 500-key run writes 108 spill files to a private temporary directory and
-merges them, at most 32 at a time, in two passes (32-way fan-in), yet still reports the same statistics
+merges them in two passes, at most 32 at a time, yet still reports the same statistics
 as the run that holds every key in memory.
 
 Reproduce with:
