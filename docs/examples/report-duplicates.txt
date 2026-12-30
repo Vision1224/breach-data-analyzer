@@ -1,6 +1,6 @@
 ==============================================================================
  BREACH-DATA-ANALYZER  ·  OFFLINE HASH-FREQUENCY REPORT
- tool 1.0.0  ·  schema 1.0
+ tool 1.0.1  ·  schema 1.0
 ==============================================================================
 generated .................................... suppressed (deterministic mode)
 runtime ...................................... suppressed (deterministic mode)

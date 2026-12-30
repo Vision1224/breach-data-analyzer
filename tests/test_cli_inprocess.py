@@ -190,7 +190,7 @@ def test_version_reports_versions(capsys) -> None:
     code = cli.main(["version"])
     out = capsys.readouterr().out
     assert code == 0
-    assert "breach-analyzer 1.0.0" in out
+    assert "breach-analyzer 1.0.1" in out
     assert "report schema 1.0" in out
 
 

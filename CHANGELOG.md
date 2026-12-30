@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.1] - unreleased
+
 ### Fixed
 
 - `validate-report` on a very deeply nested file prints one error line instead of a
@@ -16,6 +18,11 @@ All notable changes to this project are documented here. The format follows
 
 - A report over several files now names each file that had no valid records.
   Before, an empty file was hidden in the totals with no warning.
+
+### Packaging
+
+- README links are absolute, a changelog link was added to the package metadata, and
+  the source distribution no longer carries an incomplete copy of the tests.
 
 ## [1.0.0] - 2026-12-28
 

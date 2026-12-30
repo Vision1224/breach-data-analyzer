@@ -1,6 +1,6 @@
 # Offline hash-frequency analysis report
 
-- **Tool**: `breach-data-analyzer` 1.0.0 (schema 1.0)
+- **Tool**: `breach-data-analyzer` 1.0.1 (schema 1.0)
 - **Generated**: suppressed (deterministic mode)
 - **Duration**: suppressed (deterministic mode)
 - **Peak RSS**: unavailable

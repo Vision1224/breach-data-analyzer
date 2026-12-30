@@ -30,7 +30,7 @@ harm. Its boundaries are enforced in code, not only in prose:
 | No account identification | The toolkit only ever handles digests and integer counts. There is no identity, email or username field. |
 | No silent ingestion of real dumps | If more than `--max-plaintext-ratio` (default 25 %) of a file's non-blank lines look like plaintext secrets, that file is **refused** with exit code `3` and named in the message. Cracked lists (`<digest>:<password>`), `email:password` combo lists and lists of all-digit passwords read as counts all count toward the refusal. |
 
-See [docs/ethics.md](docs/ethics.md) and [SECURITY.md](SECURITY.md).
+See [docs/ethics.md](https://github.com/Vision1224/breach-data-analyzer/blob/main/docs/ethics.md) and [SECURITY.md](https://github.com/Vision1224/breach-data-analyzer/blob/main/SECURITY.md).
 
 ## What it does
 
@@ -82,7 +82,7 @@ OK demo/output/reports/report.json conforms to .../report.schema.json (schema 1.
 ```
 
 A complete, self-checking demonstration (generation → bounded analysis → schema
-validation) runs in about a second:
+validation) runs from a checkout in about a second:
 
 ```console
 $ make demo
@@ -90,13 +90,13 @@ $ make demo
 
 ## Sample output
 
-Trimmed from [`docs/examples/report-duplicates.txt`](docs/examples/report-duplicates.txt),
+Trimmed from [`docs/examples/report-duplicates.txt`](https://github.com/Vision1224/breach-data-analyzer/blob/main/docs/examples/report-duplicates.txt),
 which aggregates three fixtures (one file plus two overlapping files):
 
 ```text
 ==============================================================================
  BREACH-DATA-ANALYZER  ·  OFFLINE HASH-FREQUENCY REPORT
- tool 1.0.0  ·  schema 1.0
+ tool 1.0.1  ·  schema 1.0
 ==============================================================================
 generated .................................... suppressed (deterministic mode)
 inputs .................................................... 3 file(s), 1.0 KiB
@@ -161,7 +161,7 @@ in both runs — spilling changes resource usage, never results. The demo assert
 this on every invocation, and `tests/test_integration.py` repeats it on a
 20 000-digest dataset with caps of 250, 500 and 50 000.
 
-Details, including the memory-bound derivation: [docs/memory-model.md](docs/memory-model.md).
+Details, including the memory-bound derivation: [docs/memory-model.md](https://github.com/Vision1224/breach-data-analyzer/blob/main/docs/memory-model.md).
 
 ## Command-line reference
 
@@ -174,7 +174,7 @@ breach-analyzer <command> [options]
   version          print version and environment information
 ```
 
-Frequently used `analyze` options (full list in [docs/usage.md](docs/usage.md)):
+Frequently used `analyze` options (full list in [docs/usage.md](https://github.com/Vision1224/breach-data-analyzer/blob/main/docs/usage.md)):
 
 | Option | Default | Purpose |
 | --- | --- | --- |
@@ -201,9 +201,9 @@ Reports are versioned documents (`schema_version: "1.0"`) with ten top-level
 sections: `schema_version`, `tool`, `run`, `inputs`, `parsing`, `aggregation`,
 `frequency`, `privacy`, `status`, `warnings`.
 
-* Machine-readable schema: [`src/breach_analyzer/schemas/report.schema.json`](src/breach_analyzer/schemas/report.schema.json)
-* Field-by-field reference: [docs/report-schema.md](docs/report-schema.md)
-* Reference artifacts: [`docs/examples/`](docs/examples)
+* Machine-readable schema: [`src/breach_analyzer/schemas/report.schema.json`](https://github.com/Vision1224/breach-data-analyzer/blob/main/src/breach_analyzer/schemas/report.schema.json)
+* Field-by-field reference: [docs/report-schema.md](https://github.com/Vision1224/breach-data-analyzer/blob/main/docs/report-schema.md)
+* Reference artifacts: [`docs/examples/`](https://github.com/Vision1224/breach-data-analyzer/tree/main/docs/examples)
 
 `breach-analyzer validate-report` enforces the schema using a dependency-free
 validator, so a report can be checked in any environment that can run the tool.
@@ -218,7 +218,7 @@ Every rejected line is classified with one of fourteen stable reason codes
 
 Counts are reported per file and in aggregate; up to `--issues-limit` individual
 records are retained with **line number and reason only** — never the content.
-Full table: [docs/formats.md](docs/formats.md).
+Full table: [docs/formats.md](https://github.com/Vision1224/breach-data-analyzer/blob/main/docs/formats.md).
 
 A cracked-password list puts the password where the frequency belongs
 (`<digest>:<password>`). Such a line is `plaintext_suspected`, not
@@ -320,7 +320,7 @@ data and records the signal in `warnings`, so the decision stays visible.
 | `memory.py` | RSS measurement helpers |
 | `cli.py` | argument parsing, exit codes, report routing |
 
-More detail: [docs/architecture.md](docs/architecture.md).
+More detail: [docs/architecture.md](https://github.com/Vision1224/breach-data-analyzer/blob/main/docs/architecture.md).
 
 ## Tests
 
@@ -353,16 +353,16 @@ details, so two runs on the same inputs produce identical bytes.
 
 | Document | Contents |
 | --- | --- |
-| [docs/usage.md](docs/usage.md) | full CLI reference, recipes, exit codes |
-| [docs/formats.md](docs/formats.md) | input layouts, malformed reason codes, parsing rules |
-| [docs/memory-model.md](docs/memory-model.md) | bounded-memory design and measurements |
-| [docs/report-schema.md](docs/report-schema.md) | every report field |
-| [docs/architecture.md](docs/architecture.md) | module map, data flow, design decisions |
-| [docs/ethics.md](docs/ethics.md) | privacy scope and responsible-use statement |
-| [fixtures/README.md](fixtures/README.md) | what each synthetic fixture exercises |
-| [CHANGELOG.md](CHANGELOG.md) | release history |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | development workflow |
-| [SECURITY.md](SECURITY.md) | security model and reporting |
+| [docs/usage.md](https://github.com/Vision1224/breach-data-analyzer/blob/main/docs/usage.md) | full CLI reference, recipes, exit codes |
+| [docs/formats.md](https://github.com/Vision1224/breach-data-analyzer/blob/main/docs/formats.md) | input layouts, malformed reason codes, parsing rules |
+| [docs/memory-model.md](https://github.com/Vision1224/breach-data-analyzer/blob/main/docs/memory-model.md) | bounded-memory design and measurements |
+| [docs/report-schema.md](https://github.com/Vision1224/breach-data-analyzer/blob/main/docs/report-schema.md) | every report field |
+| [docs/architecture.md](https://github.com/Vision1224/breach-data-analyzer/blob/main/docs/architecture.md) | module map, data flow, design decisions |
+| [docs/ethics.md](https://github.com/Vision1224/breach-data-analyzer/blob/main/docs/ethics.md) | privacy scope and responsible-use statement |
+| [fixtures/README.md](https://github.com/Vision1224/breach-data-analyzer/blob/main/fixtures/README.md) | what each synthetic fixture exercises |
+| [CHANGELOG.md](https://github.com/Vision1224/breach-data-analyzer/blob/main/CHANGELOG.md) | release history |
+| [CONTRIBUTING.md](https://github.com/Vision1224/breach-data-analyzer/blob/main/CONTRIBUTING.md) | development workflow |
+| [SECURITY.md](https://github.com/Vision1224/breach-data-analyzer/blob/main/SECURITY.md) | security model and reporting |
 
 ## Non-goals
 
@@ -374,4 +374,4 @@ details, so two runs on the same inputs produce identical bytes.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](https://github.com/Vision1224/breach-data-analyzer/blob/main/LICENSE).

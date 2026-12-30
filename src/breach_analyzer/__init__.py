@@ -24,7 +24,7 @@ from .errors import (
     UnsafeInputError,
 )
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 REPORT_SCHEMA_VERSION = "1.0"
 
 __all__ = [

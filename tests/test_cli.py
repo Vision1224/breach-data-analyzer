@@ -19,7 +19,7 @@ from breach_analyzer.cli import (
 def test_version_command(run_cli) -> None:
     result = run_cli("version")
     assert result.returncode == EXIT_OK
-    assert "breach-analyzer 1.0.0" in result.stdout
+    assert "breach-analyzer 1.0.1" in result.stdout
     assert "report schema 1.0" in result.stdout
     assert "synthetic" in result.stdout
 

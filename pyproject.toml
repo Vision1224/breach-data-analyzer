@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "breach-data-analyzer"
-version = "1.0.0"
+version = "1.0.1"
 description = "Privacy-preserving, offline analysis toolkit for synthetic hash-frequency datasets"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -40,6 +40,7 @@ breach-analyzer = "breach_analyzer.cli:main"
 Documentation = "https://github.com/Vision1224/breach-data-analyzer/blob/main/docs/usage.md"
 Source = "https://github.com/Vision1224/breach-data-analyzer"
 Issues = "https://github.com/Vision1224/breach-data-analyzer/issues"
+Changelog = "https://github.com/Vision1224/breach-data-analyzer/blob/main/CHANGELOG.md"
 
 [tool.setuptools]
 package-dir = { "" = "src" }
