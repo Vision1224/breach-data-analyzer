@@ -242,7 +242,7 @@ def analyze(options: AnalysisOptions) -> Dict[str, object]:
         }
     )
 
-    warnings = _warnings(options, totals, aggregation, formats_seen)
+    warnings = _warnings(options, totals, aggregation, formats_seen, files)
     if aggregator.cleanup_failures:
         warnings.append(_cleanup_message(aggregator))
     privacy = _privacy_block(options, totals, files)
@@ -486,10 +486,18 @@ def _warnings(
     totals: ParseStats,
     aggregation: Dict[str, object],
     formats_seen: List[str],
+    files: List[FileReport],
 ) -> List[str]:
     messages: List[str] = []
     if totals.records == 0:
-        messages.append("no valid records were parsed; every line was rejected")
+        messages.append("no valid records were parsed")
+    else:
+        # Totals from the other files would hide one that was empty or unreadable.
+        messages.extend(
+            f"no valid records in {item.path}; it adds nothing to these figures"
+            for item in files
+            if item.stats.records == 0
+        )
     if totals.plaintext_candidates:
         messages.append(
             f"{totals.plaintext_candidates} plaintext-like or unverifiable line(s) were "

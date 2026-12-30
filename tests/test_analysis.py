@@ -205,3 +205,25 @@ def test_empty_input_produces_zero_report(tmp_path: Path) -> None:
     assert report["frequency"]["quantile_method"] == "none"
     assert any("no valid records" in warning for warning in report["warnings"])
     validate_report(report)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"", b"\n\n", b"00000000000000000000000000000001:-1\n"],
+    ids=["zero-bytes", "blank", "rejected"],
+)
+def test_a_file_that_contributes_nothing_is_named(tmp_path: Path, content: bytes) -> None:
+    good, hollow = tmp_path / "good.txt", tmp_path / "hollow.txt"
+    good.write_text("".join(f"{i:032x}:3\n" for i in range(1, 9)), encoding="ascii")
+    hollow.write_bytes(content)
+    report = analyze(AnalysisOptions(paths=[str(good), str(hollow)], deterministic=True))
+    named = [w for w in report["warnings"] if "no valid records" in w]
+    assert len(named) == 1 and "hollow.txt" in named[0]
+    validate_report(report)
+
+
+def test_empty_input_is_not_called_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "empty.txt"
+    path.write_bytes(b"")
+    warnings = analyse(path, deterministic=True)["warnings"]
+    assert not any("rejected" in w for w in warnings)

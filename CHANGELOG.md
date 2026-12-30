@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- A report over several files now names each file that had no valid records.
+  Before, an empty file was hidden in the totals with no warning.
+
 ## [1.0.0] - 2026-12-28
 
 First release.
