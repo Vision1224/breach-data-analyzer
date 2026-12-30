@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from typing import IO, Dict, Iterable, Iterator, List, Optional, Tuple
 
 from .errors import ConfigurationError
+from .reporting import control_safe
 
 DEFAULT_MAX_UNIQUE_IN_MEMORY = 50_000
 DEFAULT_MERGE_FAN_IN = 32
@@ -330,7 +331,7 @@ class BoundedAggregator:
         logging.getLogger(__name__).warning(
             "spill files of an earlier run in %s could not be removed; "
             "they hold full digests and counts, so delete them",
-            self.temp_dir,
+            control_safe(self.temp_dir),
         )
 
     def _remove_token_files(self, token: str) -> bool:
