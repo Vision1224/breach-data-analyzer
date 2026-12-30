@@ -30,7 +30,7 @@ from .parsing import (
     StreamingParser,
 )
 from .privacy import DEFAULT_MASK_VISIBLE
-from .reporting import assemble_report
+from .reporting import assemble_report, control_safe
 from .stats import (
     DEFAULT_HISTOGRAM_BINS,
     DEFAULT_MAX_DISTINCT_COUNTS,
@@ -216,7 +216,9 @@ def analyze(options: AnalysisOptions) -> Dict[str, object]:
         aggregator.close()
         if aggregator.cleanup_failures and sys.exc_info()[0] is not None:
             # No report will be written, so this is the only place to say it.
-            logging.getLogger(__name__).warning(_cleanup_message(aggregator))
+            logging.getLogger(__name__).warning(
+                control_safe(_cleanup_message(aggregator))
+            )
 
     elapsed = time.perf_counter() - started
     malformed_ratio = _ratio(totals.malformed_total, totals.lines_read)
