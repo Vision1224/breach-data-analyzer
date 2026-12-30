@@ -247,3 +247,13 @@ def test_a_hostile_file_name_in_a_warning_is_inert(tmp_path: Path) -> None:
         assert "\x1b" not in rendered and "\n## FAKE" not in rendered
         assert "nothing to these figures" in rendered
     assert "<img" not in render_markdown(report)
+
+
+def test_a_name_that_quotes_another_input_is_still_escaped(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    hostile = "x in good.txt; <img src=y> [c](http:e)"
+    Path("good.txt").write_text(f"{1:032x}:3\n", encoding="ascii")
+    Path(hostile).write_bytes(b"")
+    rendered = render_markdown(analyze(AnalysisOptions(paths=["good.txt", hostile])))
+    warnings = rendered.split("### Warnings")[1]
+    assert "<img" not in warnings and "`x in good.txt;" in warnings

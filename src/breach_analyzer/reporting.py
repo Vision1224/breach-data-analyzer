@@ -437,9 +437,13 @@ def render_markdown(report: Dict[str, Any]) -> str:
         out.append("")
         for warning in warnings:
             # Only file names inside a warning are untrusted; show each as inert code.
+            # Match the whole warning: a name may itself contain another input's path.
+            tail = "; it adds nothing to these figures"
             for item in report.get("inputs") or []:
                 path = str(item.get("path"))
-                warning = warning.replace(f" in {path}; ", f" in {_md_code(path)}; ")
+                if warning == f"no valid records in {path}{tail}":
+                    warning = f"no valid records in {_md_code(path)}{tail}"
+                    break
             out.append(f"- {_control_safe(warning)}")
     out.append("")
     return "\n".join(out)
