@@ -33,7 +33,7 @@ from .errors import BreachAnalyzerError, ReportValidationError, UnsafeInputError
 from .generator import ALGORITHM_LENGTHS, DISTRIBUTIONS, DatasetSpec, write_dataset
 from .parsing import DEFAULT_MAX_COUNT, DEFAULT_MAX_LINE_BYTES, RecordFormat
 from .privacy import DEFAULT_MASK_VISIBLE
-from .reporting import render
+from .reporting import control_safe, render
 from .schema import load_schema, validate_report
 
 EXIT_OK = 0
@@ -52,7 +52,7 @@ class _Parser(argparse.ArgumentParser):
 
     def error(self, message: str) -> "NoReturn":  # type: ignore[override]
         self.print_usage(sys.stderr)
-        self.exit(EXIT_ERROR, f"{self.prog}: error: {message}\n")
+        self.exit(EXIT_ERROR, f"{self.prog}: error: {control_safe(message)}\n")
 
 
 REPORT_FILENAMES = {
@@ -254,7 +254,7 @@ def _analyze(args: argparse.Namespace) -> int:
             handle.write(rendered)
         if not args.quiet:
             print(
-                f"wrote {args.report_format} report to {args.output}",
+                f"wrote {args.report_format} report to {control_safe(args.output)}",
                 file=sys.stderr,
             )
     else:
@@ -291,14 +291,14 @@ def _generate(args: argparse.Namespace) -> int:
     print(json.dumps(summary.as_dict(), indent=2, sort_keys=True))
     if not args.quiet:
         print(
-            f"wrote {summary.lines:,} synthetic lines to {args.out}",
+            f"wrote {summary.lines:,} synthetic lines to {control_safe(args.out)}",
             file=sys.stderr,
         )
     return EXIT_OK
 
 
 def _validate_report(args: argparse.Namespace) -> int:
-    label = "<stdin>" if args.path == "-" else args.path
+    label = "<stdin>" if args.path == "-" else control_safe(args.path)
     try:
         if args.path == "-":
             payload = json.load(sys.stdin)
@@ -306,7 +306,10 @@ def _validate_report(args: argparse.Namespace) -> int:
             with open(args.path, "r", encoding="utf-8") as handle:
                 payload = json.load(handle)
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-        print(f"invalid report: {label} is not valid JSON ({exc})", file=sys.stderr)
+        print(
+            f"invalid report: {label} is not valid JSON ({control_safe(str(exc))})",
+            file=sys.stderr,
+        )
         return EXIT_INVALID_REPORT
     validate_report(payload)
     schema = load_schema()
@@ -340,18 +343,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if args.command == "version":
             return _version()
     except UnsafeInputError as exc:
-        print(f"refused: {exc}", file=sys.stderr)
+        print(f"refused: {control_safe(str(exc))}", file=sys.stderr)
         return EXIT_UNSAFE
     except ReportValidationError as exc:
-        print(f"invalid report: {exc}", file=sys.stderr)
+        print(f"invalid report: {control_safe(str(exc))}", file=sys.stderr)
         for violation in exc.violations:
-            print(f"  - {violation}", file=sys.stderr)
+            print(f"  - {control_safe(violation)}", file=sys.stderr)
         return EXIT_INVALID_REPORT
     except BreachAnalyzerError as exc:
-        print(f"error: {exc}", file=sys.stderr)
+        print(f"error: {control_safe(str(exc))}", file=sys.stderr)
         return EXIT_ERROR
     except (OSError, ValueError, json.JSONDecodeError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
+        print(f"error: {control_safe(str(exc))}", file=sys.stderr)
         return EXIT_ERROR
     parser.print_help(sys.stderr)  # pragma: no cover - argparse guarantees a command
     return EXIT_ERROR

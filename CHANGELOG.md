@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Error and status messages show control characters in file names as escapes, so a name
+  cannot add fake lines or clear the terminal.
+
 - A report over several files now names each file that had no valid records.
   Before, an empty file was hidden in the totals with no warning.
 

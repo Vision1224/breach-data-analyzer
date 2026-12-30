@@ -164,7 +164,7 @@ def render_text(report: Dict[str, Any]) -> str:
     lines.append(f"  {'path':<34}{'size':>10}  {'format':<11}{'records':>9}{'bad':>7}")
     for item in report["inputs"]:
         lines.append(
-            f"  {_clip(_control_safe(item['path']), 34):<34}"
+            f"  {_clip(control_safe(item['path']), 34):<34}"
             f"{format_bytes(int(item.get('size_bytes', 0))):>10}  "
             f"{str(item.get('format_detected', '?')):<11}"
             f"{_num(item.get('records', 0)):>9}"
@@ -289,7 +289,7 @@ def render_text(report: Dict[str, Any]) -> str:
     )
     lines.append(f"  {_num(status.get('records_parsed'))} records parsed")
     for warning in report.get("warnings") or []:
-        lines.append(f"  ! {_control_safe(warning)}")
+        lines.append(f"  ! {control_safe(warning)}")
     lines.append("=" * RULE_WIDTH)
     return "\n".join(lines) + "\n"
 
@@ -444,7 +444,7 @@ def render_markdown(report: Dict[str, Any]) -> str:
                 if warning == f"no valid records in {path}{tail}":
                     warning = f"no valid records in {_md_code(path)}{tail}"
                     break
-            out.append(f"- {_control_safe(warning)}")
+            out.append(f"- {control_safe(warning)}")
     out.append("")
     return "\n".join(out)
 
@@ -465,7 +465,7 @@ def render(report: Dict[str, Any], fmt: str) -> str:
     return renderer(report)
 
 
-def _control_safe(text: str) -> str:
+def control_safe(text: str) -> str:
     """Render control characters as escapes so a name cannot forge output lines."""
     return "".join(
         char if char.isprintable() else f"\\x{ord(char):02x}" for char in text
@@ -479,7 +479,7 @@ def _md_code(text: str) -> str:
     the table, and HTML-significant characters are written as entities so no
     renderer can interpret a file name as markup.
     """
-    value = _control_safe(text).replace("|", "\\|")
+    value = control_safe(text).replace("|", "\\|")
     for raw, escaped in _MD_ENTITIES:
         value = value.replace(raw, escaped)
     runs = [len(run) for run in re.findall(r"`+", value)]
