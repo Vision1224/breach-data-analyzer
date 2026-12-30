@@ -73,3 +73,11 @@ def test_cleanup_warning_when_analysis_fails(tmp_path, caplog, monkeypatch):
     with pytest.raises(OSError):
         analysis.analyze(analysis.AnalysisOptions(paths=[str(source)]))
     _clean(caplog.records[-1].getMessage())
+
+
+def test_deeply_nested_report_is_one_error_line(tmp_path, capsys):
+    report = tmp_path / "deep.json"
+    report.write_text("[" * 100000, encoding="utf-8")
+    assert main(["validate-report", str(report)]) == 4
+    err = capsys.readouterr().err
+    assert err.startswith("invalid report: ") and err.count("\n") == 1

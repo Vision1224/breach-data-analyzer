@@ -311,6 +311,9 @@ def _validate_report(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return EXIT_INVALID_REPORT
+    except RecursionError:
+        print(f"invalid report: {label} is nested too deeply to read", file=sys.stderr)
+        return EXIT_INVALID_REPORT
     validate_report(payload)
     schema = load_schema()
     print(f"OK {label} conforms to {schema['$id']} (schema {payload['schema_version']})")
