@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `validate-report` on a very deeply nested file prints one error line instead of a
+  Python traceback.
+
 - Error and status messages show control characters in file names as escapes, so a name
   cannot add fake lines or clear the terminal.
 
