@@ -10,7 +10,7 @@ import pytest
 from breach_analyzer.analysis import AnalysisOptions, analyze
 from breach_analyzer.errors import ConfigurationError, InputError, UnsafeInputError
 from breach_analyzer.parsing import RecordFormat
-from breach_analyzer.reporting import render_json
+from breach_analyzer.reporting import render_json, render_markdown, render_text
 from breach_analyzer.schema import validate_report
 
 
@@ -205,3 +205,55 @@ def test_empty_input_produces_zero_report(tmp_path: Path) -> None:
     assert report["frequency"]["quantile_method"] == "none"
     assert any("no valid records" in warning for warning in report["warnings"])
     validate_report(report)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"", b"\n\n", b"00000000000000000000000000000001:-1\n"],
+    ids=["zero-bytes", "blank", "rejected"],
+)
+def test_a_file_that_contributes_nothing_is_named(tmp_path: Path, content: bytes) -> None:
+    good, hollow = tmp_path / "good.txt", tmp_path / "hollow.txt"
+    good.write_text("".join(f"{i:032x}:3\n" for i in range(1, 9)), encoding="ascii")
+    hollow.write_bytes(content)
+    report = analyze(AnalysisOptions(paths=[str(good), str(hollow)], deterministic=True))
+    named = [w for w in report["warnings"] if "no valid records" in w]
+    assert len(named) == 1 and "hollow.txt" in named[0]
+    validate_report(report)
+
+
+def test_empty_input_is_not_called_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "empty.txt"
+    path.write_bytes(b"")
+    warnings = analyse(path, deterministic=True)["warnings"]
+    assert not any("rejected" in w for w in warnings)
+
+
+def test_every_hollow_file_is_named_when_all_are_empty(tmp_path: Path) -> None:
+    paths = [tmp_path / "x.txt", tmp_path / "y.txt"]
+    for path in paths:
+        path.write_bytes(b"")
+    warnings = analyze(AnalysisOptions(paths=[str(p) for p in paths]))["warnings"]
+    assert sum("no valid records in" in w for w in warnings) == 2
+
+
+def test_a_hostile_file_name_in_a_warning_is_inert(tmp_path: Path) -> None:
+    good = tmp_path / "good.txt"
+    good.write_text(f"{1:032x}:3\n", encoding="ascii")
+    hollow = tmp_path / "a\n## FAKE\n<img src=x>\x1b[2J `b`"
+    hollow.write_bytes(b"")
+    report = analyze(AnalysisOptions(paths=[str(good), str(hollow)]))
+    for rendered in (render_text(report), render_markdown(report)):
+        assert "\x1b" not in rendered and "\n## FAKE" not in rendered
+        assert "nothing to these figures" in rendered
+    assert "<img" not in render_markdown(report)
+
+
+def test_a_name_that_quotes_another_input_is_still_escaped(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    hostile = "x in good.txt; <img src=y> [c](http:e)"
+    Path("good.txt").write_text(f"{1:032x}:3\n", encoding="ascii")
+    Path(hostile).write_bytes(b"")
+    rendered = render_markdown(analyze(AnalysisOptions(paths=["good.txt", hostile])))
+    warnings = rendered.split("### Warnings")[1]
+    assert "<img" not in warnings and "`x in good.txt;" in warnings

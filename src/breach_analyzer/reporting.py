@@ -289,7 +289,7 @@ def render_text(report: Dict[str, Any]) -> str:
     )
     lines.append(f"  {_num(status.get('records_parsed'))} records parsed")
     for warning in report.get("warnings") or []:
-        lines.append(f"  ! {warning}")
+        lines.append(f"  ! {_control_safe(warning)}")
     lines.append("=" * RULE_WIDTH)
     return "\n".join(lines) + "\n"
 
@@ -436,7 +436,15 @@ def render_markdown(report: Dict[str, Any]) -> str:
         out.append("### Warnings")
         out.append("")
         for warning in warnings:
-            out.append(f"- {warning}")
+            # Only file names inside a warning are untrusted; show each as inert code.
+            # Match the whole warning: a name may itself contain another input's path.
+            tail = "; it adds nothing to these figures"
+            for item in report.get("inputs") or []:
+                path = str(item.get("path"))
+                if warning == f"no valid records in {path}{tail}":
+                    warning = f"no valid records in {_md_code(path)}{tail}"
+                    break
+            out.append(f"- {_control_safe(warning)}")
     out.append("")
     return "\n".join(out)
 
