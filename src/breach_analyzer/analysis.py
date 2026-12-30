@@ -491,8 +491,8 @@ def _warnings(
     messages: List[str] = []
     if totals.records == 0:
         messages.append("no valid records were parsed")
-    else:
-        # Totals from the other files would hide one that was empty or unreadable.
+    # Totals from the other files would hide one that was empty or unreadable.
+    if len(files) > 1:
         messages.extend(
             f"no valid records in {item.path}; it adds nothing to these figures"
             for item in files

@@ -10,7 +10,7 @@ import pytest
 from breach_analyzer.analysis import AnalysisOptions, analyze
 from breach_analyzer.errors import ConfigurationError, InputError, UnsafeInputError
 from breach_analyzer.parsing import RecordFormat
-from breach_analyzer.reporting import render_json
+from breach_analyzer.reporting import render_json, render_markdown, render_text
 from breach_analyzer.schema import validate_report
 
 
@@ -227,3 +227,23 @@ def test_empty_input_is_not_called_rejected(tmp_path: Path) -> None:
     path.write_bytes(b"")
     warnings = analyse(path, deterministic=True)["warnings"]
     assert not any("rejected" in w for w in warnings)
+
+
+def test_every_hollow_file_is_named_when_all_are_empty(tmp_path: Path) -> None:
+    paths = [tmp_path / "x.txt", tmp_path / "y.txt"]
+    for path in paths:
+        path.write_bytes(b"")
+    warnings = analyze(AnalysisOptions(paths=[str(p) for p in paths]))["warnings"]
+    assert sum("no valid records in" in w for w in warnings) == 2
+
+
+def test_a_hostile_file_name_in_a_warning_is_inert(tmp_path: Path) -> None:
+    good = tmp_path / "good.txt"
+    good.write_text(f"{1:032x}:3\n", encoding="ascii")
+    hollow = tmp_path / "a\n## FAKE\n<img src=x>\x1b[2J `b`"
+    hollow.write_bytes(b"")
+    report = analyze(AnalysisOptions(paths=[str(good), str(hollow)]))
+    for rendered in (render_text(report), render_markdown(report)):
+        assert "\x1b" not in rendered and "\n## FAKE" not in rendered
+        assert "nothing to these figures" in rendered
+    assert "<img" not in render_markdown(report)
